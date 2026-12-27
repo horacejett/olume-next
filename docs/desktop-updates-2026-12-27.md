@@ -36,6 +36,7 @@
 ```sh
 cd deploy/alicloud
 sh -n install-desktop-updates-nginx.sh
+sh -n desktop-download-rate.sh
 PATH=/usr/sbin:/usr/bin:/bin python3 -B -m unittest -v test_desktop_updates_install test_desktop_updates_nginx
 ```
 
@@ -50,6 +51,13 @@ PATH=/usr/sbin:/usr/bin:/bin python3 -B -m unittest -v test_desktop_updates_inst
 ```sh
 ssh -i "$HOME/.ssh/olume_cloud_ed25519" -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes olume-admin@c.olume.cn 'sudo -n /bin/sh -s rollback' < deploy/alicloud/desktop-download-rate.sh
 ```
+
+### 变更验收
+
+北京时间 2026-12-27 12:25:53，深圳部署 `bcf88ce644c0e4a17699fb89991313bef9c7440f`。主配置及首装备份 SHA-256 与上表一致，生效片段符合限速版摘要。切换前后 `nginx -t` 通过，仅平滑重载一次。Nginx 主进程、账户、BOT 及模型服务 PID 保持不变。未更改发布文件或其他站点。
+
+- Ubuntu 下 17 项通过。独立 Nginx 的两个并行下载各 20 MiB，完整 DMG 用时 5.298 秒，EXE Range 用时 5.291 秒，同时下载的等长合成清单仅用时 0.031 秒。模拟站点覆盖限速启用、原字节恢复、重载失败恢复、主配置和片段发生变更时拒绝覆盖。Node 22.22.3、pnpm 10.33.2 的云仓类型检查通过。
+- 生产 TLS 回环对 0.0.67 DMG 请求 `bytes=1048576-22020095`，收到 206 和 20,971,520 字节，用时 5.058 秒，约 3.95 MiB/s。并行检查健康、清单、页面和公告索引均为 200，分别用时 0.064、0.057、0.059 和 0.059 秒。HEAD 仍返回完整长度、附件、缓存和 Range 头。这是主机内回环结果，实际公网线路另行验收。生产未主动执行回退。
 
 ## 发布与撤回
 
