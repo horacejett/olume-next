@@ -7,6 +7,7 @@ import { resolveDisplayContextWindow } from '@/lib/contextWindow';
 import { CODEX_MAX_COMPACTION_PCT, codexAutoCompactCeiling } from '../../../shared/modelContextLimit';
 import { resolveRouteContextWindowBounds } from '../../../shared/sessionContextWindow';
 import { ContextWindowBudgetChip } from './ContextWindowBudgetChip';
+import { ContextBreakdownSection } from './ContextBreakdownSection';
 import appI18n from 'i18next';
 
 export function formatTokenCount(n: number): string {
@@ -241,6 +242,16 @@ export function ContextCapacityRing({
             )}
           </details>
         </div>
+      )}
+      {sessionId && !reportedOnly && !deviceId && !remoteHostId && (
+        <ContextBreakdownSection
+          sessionId={sessionId}
+          deviceId={deviceId}
+          remoteHostId={remoteHostId}
+          contextTokens={usedTokens}
+          contextWindow={contextWindow}
+          inspectTrigger={contextInspection}
+        />
       )}
     </div>
   );

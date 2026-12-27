@@ -138,6 +138,7 @@ import { retainProviderPresentationAfterAuthChange } from '../maker-host/provide
 import { registerPluginListHandler } from './pluginListHandler.js';
 import { initializeBotAuthorizationHost } from './botAuthorizationHost.js';
 import { resolveBotAuthorizationDelivery, buildBotAuthorizationContinuation, commitBotAuthorizationInput, type BotAuthorizationInputGuard, getBotAuthorizationService } from './botAuthorizationService.js';
+import { registerContextBreakdownIpc } from './contextBreakdown.js';
 import { registerSessionSetModelHandler } from './sessionSetModelHandler.js';
 import { refreshSubscriptionAccountModels } from '../maker-host/subscription-account-models.js';
 import { syncSubscriptionAccountUsage } from '../usage/subscriptionAccountUsage.js';
@@ -19147,6 +19148,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       };
     },
   );
+
+  registerContextBreakdownIpc(ipcMain);
 
   ipcMain.handle(
     MAKER_INVOKE.GET_CONTEXT_USAGE,

@@ -7455,6 +7455,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
       },
     ): Promise<void> => ipcRenderer.invoke('maker:steer', sessionId, message, sendOpts),
 
+    getContextBreakdown: (
+      sessionId: string,
+      opts?: { reportedContextTokens?: number; reportedContextWindow?: number },
+    ): Promise<import('../shared/contextBreakdown.js').ContextBreakdownResult | null> =>
+      ipcRenderer.invoke('maker:get-context-breakdown', sessionId, opts),
     getContextUsage: (
       sessionId: string,
       createOpts?: {

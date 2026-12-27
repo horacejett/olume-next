@@ -56,6 +56,7 @@ export const MAKER_INVOKE = {
   ABORT_SESSION: 'maker:abort-session',
   SEND: 'maker:send',
   STEER: 'maker:steer',
+  GET_CONTEXT_BREAKDOWN: 'maker:get-context-breakdown',
   GET_CONTEXT_USAGE: 'maker:get-context-usage',
   INPUT_GET_PROJECTION: 'maker:input:get-projection',
   INPUT_ENQUEUE: 'maker:input:enqueue',

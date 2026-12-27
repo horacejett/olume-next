@@ -13,6 +13,11 @@ export default {
     default: { about: 'One ring opens usage, manual compaction and window choices' },
     'claude-400k': { about: 'Claude 1M model defaults to 400K with 400K / 700K / 1M choices', data: { claude: true } },
     high: { about: 'Context nearly full', data: { high: true } },
+    breakdown: {
+      about: 'Context breakdown bar, category legend and clickable top items inside the ring popover',
+      data: { high: true, breakdown: true },
+      viewport: { width: 560, height: 760 },
+    },
     codex: { about: 'Native Codex details above window choices', data: { codex: true } },
     'shared-provider': {
       about: 'Shared Codex provider with a 536K window and a local model limited to 272K',
@@ -44,6 +49,9 @@ export default {
     const card = page.getByRole('dialog');
     await card.waitFor();
     await card.hover();
+    if (ui.data.breakdown) {
+      await card.getByTestId('context-breakdown-section').waitFor();
+    }
     await ui.capture('details', { locator: card });
     if (ui.case === 'codex') {
       const technical = card.locator('details:not([data-context-window-options]) > summary');

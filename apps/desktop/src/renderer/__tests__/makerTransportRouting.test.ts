@@ -21,6 +21,7 @@ function stubElectron() {
     forkStripEncrypted: vi.fn(),
     rewindPreview: vi.fn(),
     rewindCommit: vi.fn(),
+    getContextBreakdown: vi.fn(),
     getContextUsage: vi.fn(),
     setExtraDirs: vi.fn(),
     closeSession: vi.fn(),
@@ -67,6 +68,16 @@ function stubElectron() {
 const sess = (id: string): Session => ({ id }) as unknown as Session;
 
 describe('makerApiFor 路由(完整对等会话级操作)', () => {
+  it('用量明细只读本机，远程任务既不发隧道请求也不回落同名本机任务', async () => {
+    const { invoke, makerSpies } = stubElectron();
+    const { makerApiFor, makerApiForDevice } = await import('@/lib/makerTransport');
+    await expect(makerApiForDevice('remote').getContextBreakdown('same-id')).resolves.toBeNull();
+    expect(invoke).not.toHaveBeenCalled();
+    expect(makerSpies.getContextBreakdown).not.toHaveBeenCalled();
+    await makerApiFor('same-id').getContextBreakdown('same-id');
+    expect(makerSpies.getContextBreakdown).toHaveBeenCalledWith('same-id');
+  });
+
   it('accepts deferred switch outcomes only from the owning remote device and session', async () => {
     stubElectron();
     let listener: ((push: { deviceId: string; channel: string; payload: unknown }, stamp?: unknown) => void) | undefined;

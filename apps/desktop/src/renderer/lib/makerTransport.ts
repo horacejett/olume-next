@@ -204,6 +204,7 @@ export interface RoutableMaker {
   rewindPreview: FullMaker['rewindPreview'];
   rewindCommit: FullMaker['rewindCommit'];
   applyTurnChangeSet: FullMaker['applyTurnChangeSet'];
+  getContextBreakdown: FullMaker['getContextBreakdown'];
   getContextUsage: FullMaker['getContextUsage'];
   setExtraDirs: FullMaker['setExtraDirs'];
   setWritableDirs: FullMaker['setWritableDirs'];
@@ -317,6 +318,7 @@ function remoteMakerApi(deviceId: string): RoutableMaker {
     forkStripEncrypted: t('maker:fork-strip-encrypted') as FullMaker['forkStripEncrypted'],
     rewindPreview: t('maker:rewind:preview') as FullMaker['rewindPreview'],
     rewindCommit: t('maker:rewind:commit') as FullMaker['rewindCommit'],
+    getContextBreakdown: (async () => null) as unknown as FullMaker['getContextBreakdown'],
     getContextUsage: t('maker:get-context-usage') as FullMaker['getContextUsage'],
     setExtraDirs: t('maker:set-extra-dirs') as FullMaker['setExtraDirs'],
     setWritableDirs: t('maker:set-writable-dirs') as FullMaker['setWritableDirs'],

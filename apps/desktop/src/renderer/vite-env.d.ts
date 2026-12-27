@@ -6493,6 +6493,10 @@ interface ElectronAPI {
       },
     ) => Promise<void>;
 
+    getContextBreakdown: (
+      sessionId: string,
+      opts?: { reportedContextTokens?: number; reportedContextWindow?: number },
+    ) => Promise<import('../shared/contextBreakdown').ContextBreakdownResult | null>;
     getContextUsage: (
       sessionId: string,
       createOpts?: {
