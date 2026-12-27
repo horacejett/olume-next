@@ -110,6 +110,7 @@ async function resolveArtifacts(
         'src/standby.rs',
         'src/scroll.rs',
         'src/selection.rs',
+        'src/shortcuts.rs',
         'src/verify.rs',
       ].map((file) => path.join('windows-input', file)),
     );

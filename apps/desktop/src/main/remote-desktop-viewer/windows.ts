@@ -4,9 +4,11 @@ import {
   clipboard,
   ipcMain,
   screen,
+  shell,
   type IpcMainInvokeEvent,
   type WebContents,
 } from 'electron';
+import { spawn } from 'node:child_process';
 import {
   REMOTE_DESKTOP_CHANNEL,
   DeviceLinkError,
@@ -44,7 +46,15 @@ import { RemoteViewerConnection } from './connection.js';
 import { ViewerCredentials } from './credentials.js';
 import { readViewerPreferences, writeViewerPreferences } from './preferences.js';
 import { readViewerResolution, writeViewerResolution } from './resolutionMemory.js';
-import { resolveDesktopInputBinary } from '../remote-desktop/inputHost.js';
+import {
+  requestDesktopInputPermission,
+  resolveDesktopInputBinary,
+} from '../remote-desktop/inputHost.js';
+import { MAC_ACCESSIBILITY_SETTINGS_URL } from '../computer-permission-guide/request.js';
+import {
+  ViewerShortcutCaptureController,
+  shouldCaptureViewerShortcuts,
+} from './shortcutCaptureCore.js';
 import { desktopFileClipboard } from '../remote-desktop/fileClipboardCore.js';
 import { ClipboardCounter } from '../remote-desktop/clipboardCounter.js';
 import { transferDesktopClipboardContent } from '../remote-desktop/clipboard.js';
@@ -113,6 +123,7 @@ type Entry = {
   window: BrowserWindow | null;
   controller: ResourceUsageWindowController;
   connection: RemoteViewerConnection;
+  shortcutCapture: ViewerShortcutCaptureController;
   inputCaptured: boolean;
   pendingPlacement: { sourceWindow: BrowserWindow | null; dropPoint?: PlacementDropPoint } | null;
   role: 'primary' | 'child';
@@ -882,14 +893,43 @@ export class RemoteDesktopViewerWindows {
     this.dropTargetEntry = null;
     for (const e of this.entries) {
       e.connection.deactivate();
+      e.shortcutCapture.dispose();
       e.controller.dispose();
     }
     this.entries.clear();
+  }
+  private canCaptureShortcuts(entry: Entry): boolean {
+    const win = entry.window;
+    const target = entry.connection.target;
+    return Boolean(
+      win &&
+        !win.isDestroyed() &&
+        !win.isMinimized() &&
+        win.isVisible() &&
+        entry.connection.active &&
+        shouldCaptureViewerShortcuts({
+          platform: process.platform,
+          fullscreen: win.isFullScreen(),
+          focused: win.isFocused(),
+          inputCaptured: entry.inputCaptured,
+          controlling: entry.connection.isControlling,
+          enabled: entry.connection.captureSystemShortcutsPreference,
+          desktopTarget: Boolean(target && !target.handoff && entry.connection.isCurrentOwner()),
+        }),
+    );
+  }
+  private syncShortcutCapture(entry: Entry): void {
+    if (!entry.connection.captureSystemShortcutsPreference) {
+      entry.shortcutCapture.resetStatus();
+      return;
+    }
+    entry.shortcutCapture.sync(this.canCaptureShortcuts(entry));
   }
   private setInputCaptured(entry: Entry, captured: boolean): void {
     entry.inputCaptured = captured;
     const win = entry.window;
     if (win && !win.isDestroyed()) win.webContents.setIgnoreMenuShortcuts(captured);
+    this.syncShortcutCapture(entry);
   }
   private requestClose(entry: Entry): void {
     const win = entry.window;
@@ -928,6 +968,7 @@ export class RemoteDesktopViewerWindows {
         for (const candidate of this.entries) {
           if (candidate !== entry && candidate.connection.isCurrentOwner() && candidate.connection.target?.deviceId === device) {
             candidate.connection.applyExternalPreferences(saved);
+            this.syncShortcutCapture(candidate);
           }
         }
         this.syncPeerGroup(device, entry);
@@ -945,7 +986,11 @@ export class RemoteDesktopViewerWindows {
       },
       siblingState: () => this.siblingStateFor(entry),
       onDisplayChanged: () => this.syncPeerGroup(entry.connection.target?.deviceId),
-      onPreferencesChanged: () => this.syncPeerGroup(entry.connection.target?.deviceId, entry),
+      onPreferencesChanged: () => {
+        this.syncShortcutCapture(entry);
+        this.syncPeerGroup(entry.connection.target?.deviceId, entry);
+      },
+      onControlChanged: () => this.syncShortcutCapture(entry),
       channel: (generation, id, request) => {
         const win = entry.window;
         if (!win || win.isDestroyed()) return false;
@@ -982,9 +1027,46 @@ export class RemoteDesktopViewerWindows {
       request: requestRemote,
       credentials,
     });
+    const shortcutCapture = new ViewerShortcutCaptureController({
+      platform: process.platform,
+      resolveBinary: resolveDesktopInputBinary,
+      spawn: (binary, args) => {
+        const child = spawn(binary, args, { stdio: 'pipe', windowsHide: true });
+        child.stderr?.on('error', () => {});
+        child.stderr?.resume();
+        return child;
+      },
+      getWindowHandle: () => {
+        const win = entry.window;
+        if (!win || win.isDestroyed()) return null;
+        try {
+          return win.getNativeWindowHandle();
+        } catch {
+          return null;
+        }
+      },
+      onEvent: (event) => {
+        const win = entry.window;
+        if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
+        if (event.kind === 'key' && !this.canCaptureShortcuts(entry)) {
+          entry.shortcutCapture.sync(false);
+          return;
+        }
+        if (event.kind === 'escape') {
+          this.setInputCaptured(entry, false);
+        }
+        try {
+          win.webContents.send(REMOTE_VIEWER.SYSTEM_KEY, event);
+        } catch {
+          // 窗口可能在检查后关闭，立即停止向旧窗口传递组合键。
+          entry.shortcutCapture.sync(false);
+        }
+      },
+    });
     const entry: Entry = {
       window: null,
       connection,
+      shortcutCapture,
       controller: null!,
       inputCaptured: false,
       pendingPlacement: null,
@@ -1020,12 +1102,16 @@ export class RemoteDesktopViewerWindows {
         const deviceId = connection.target?.deviceId;
         entry.lastGroupSignature = '';
         connection.setActive(active);
-        if (!active) {
+        if (active) {
+          entry.shortcutCapture.resetStatus();
+          this.syncShortcutCapture(entry);
+        } else {
           if (this.dropTargetEntry === entry) this.dropTargetEntry = null;
           entry.role = 'primary';
           entry.ownedDisplayIds = null;
           entry.pendingActivate = null;
           this.setInputCaptured(entry, false);
+          entry.shortcutCapture.resetStatus();
         }
         this.syncPeerGroup(deviceId);
       },
@@ -1042,13 +1128,26 @@ export class RemoteDesktopViewerWindows {
           register: markRemoteDesktopViewer,
         });
         entry.window = win;
+        const isCurrentWindow = () => entry.window === win;
         win.on('blur', () => {
+          if (!isCurrentWindow()) return;
           this.setInputCaptured(entry, false);
           void connection.focusChanged();
         });
-        win.on('focus', () => void connection.focusChanged());
-        // The session survives hiding; the page pauses the host's video instead.
+        win.on('focus', () => {
+          if (!isCurrentWindow()) return;
+          this.syncShortcutCapture(entry);
+          void connection.focusChanged();
+        });
+        win.on('enter-full-screen', () => {
+          if (isCurrentWindow()) this.syncShortcutCapture(entry);
+        });
+        win.on('leave-full-screen', () => {
+          if (isCurrentWindow()) this.syncShortcutCapture(entry);
+        });
         const hidden = (value: boolean) => () => {
+          if (!isCurrentWindow()) return;
+          this.syncShortcutCapture(entry);
           if (!win.isDestroyed() && !win.webContents.isDestroyed())
             win.webContents.send(REMOTE_VIEWER.HIDDEN, value);
         };
@@ -1056,17 +1155,20 @@ export class RemoteDesktopViewerWindows {
         win.on('minimize', hidden(true));
         win.on('show', hidden(false));
         win.on('restore', hidden(false));
-        // Local navigation/reloads/crashes immediately retire authority, including in-flight starts.
-        // A retired renderer can no longer report focus loss, so its shortcut capture ends too.
         const retire = () => {
+          if (!isCurrentWindow()) return;
           this.setInputCaptured(entry, false);
+          entry.shortcutCapture.resetStatus();
           connection.deactivate();
         };
         win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
           if (isMainFrame && !isInPlace) retire();
         });
         win.webContents.on('render-process-gone', retire);
-        win.on('closed', retire);
+        win.on('closed', () => {
+          retire();
+          if (entry.window === win) entry.window = null;
+        });
         win.webContents.on('before-input-event', (event, input) => {
           if (
             !entry.inputCaptured &&
@@ -1376,6 +1478,29 @@ export class RemoteDesktopViewerWindows {
         }
       } else if (generation !== entry.connection.generation) return;
       this.setInputCaptured(entry, focused && entry.window!.isFocused());
+    });
+    ipcMain.handle(REMOTE_VIEWER.SHORTCUT_PERMISSION, async (event) => {
+      const entry = this.entry(event);
+      const generation = entry.connection.generation;
+      const current = () =>
+        Boolean(
+          entry.window && !entry.window.isDestroyed() && entry.window.webContents === event.sender &&
+            entry.connection.active && entry.connection.isCurrentOwner() &&
+            entry.connection.generation === generation &&
+            entry.connection.captureSystemShortcutsPreference &&
+            entry.connection.isControlling && !entry.connection.target?.handoff,
+        );
+      if (process.platform !== 'darwin' || entry.shortcutCapture.status !== 'permission' || !current())
+        return false;
+      entry.shortcutCapture.resetStatus();
+      const granted = await requestDesktopInputPermission(current, AbortSignal.timeout(6000)).catch(() => false);
+      if (!current()) return false;
+      if (!granted) {
+        await shell.openExternal(MAC_ACCESSIBILITY_SETTINGS_URL).catch(() => {});
+      } else {
+        this.syncShortcutCapture(entry);
+      }
+      return granted;
     });
   }
 }

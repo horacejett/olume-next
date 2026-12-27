@@ -14,6 +14,7 @@ mod mute;
 mod editable;
 mod scroll;
 mod selection;
+mod shortcuts;
 mod privacy;
 mod standby;
 mod verify;
@@ -290,6 +291,11 @@ fn main() {
             return;
         }
         Some("--away-guard") => { privacy::run(true); return; }
+        Some("--viewer-shortcuts") => {
+            let hwnd = std::env::args().nth(2).and_then(|value| value.parse::<isize>().ok()).unwrap_or(0);
+            shortcuts::run(hwnd);
+            return;
+        }
         Some("--verify-owner") => {
             let window = std::env::args().nth(2).and_then(|value| value.parse::<isize>().ok());
             let reason: String = std::env::args().nth(3).unwrap_or_default().chars().take(200).collect();

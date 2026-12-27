@@ -103,6 +103,7 @@ export class RemoteViewerConnection {
       };
       onDisplayChanged?(): void;
       onPreferencesChanged?(): void;
+      onControlChanged?(): void;
     },
   ) {}
   get currentDisplay(): { id: string; name: string } | null {
@@ -251,6 +252,17 @@ export class RemoteViewerConnection {
     this.lifecycle = tail;
     return pending;
   }
+  get captureSystemShortcutsPreference(): boolean {
+    return this.preferencesValue.captureSystemShortcuts === true;
+  }
+  get isControlling(): boolean {
+    return this.controlling;
+  }
+  private setControlling(value: boolean): void {
+    if (this.controlling === value) return;
+    this.controlling = value;
+    this.deps.onControlChanged?.();
+  }
   deactivate(lockScreen = false): Promise<void> {
     this.safetyState.invalidate();
     this.clipboardProgress = null;
@@ -263,7 +275,7 @@ export class RemoteViewerConnection {
     this.lease = null;
     this.currentDisplayValue = null;
     this.mediaAttempt = null;
-    this.controlling = false;
+    this.setControlling(false);
     this.wantsControl = false;
     this.controlPending = false;
     this.controlGeneration++;
@@ -330,7 +342,7 @@ export class RemoteViewerConnection {
         this.safetyState.invalidate();
         this.controlGeneration++;
         this.wantsControl = isControl ? request.enabled : grantsControl;
-        this.controlling = false;
+        this.setControlling(false);
         if (!confirmsControl) this.controlPending = false;
       }
       const controlGeneration = this.controlGeneration;
@@ -408,12 +420,13 @@ export class RemoteViewerConnection {
               (request.op === 'heartbeat' && !controlPendingAtStart && !this.controlPending))
           ) {
             const wasControlling = this.controlling;
-            this.controlling =
+            this.setControlling(
               this.wantsControl &&
-              !!result &&
-              typeof result === 'object' &&
-              'controlling' in result &&
-              result.controlling === true;
+                !!result &&
+                typeof result === 'object' &&
+                'controlling' in result &&
+                result.controlling === true,
+            );
             if (wasControlling && !this.controlling) this.safetyState.invalidate();
           }
           if (request.op === 'stop' && this.lease === request.lease) {

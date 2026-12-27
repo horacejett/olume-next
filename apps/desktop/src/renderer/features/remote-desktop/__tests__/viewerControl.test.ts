@@ -794,13 +794,26 @@ it('changes portrait resolution using the same temporary screen lease', async ()
   expect(runtime.receive.mock.calls.filter(([m]) => m.type === 'init')).toHaveLength(1);
 });
 
-it('enables swapCmdCtrl across darwin/non-darwin peers, updates on preference change', async () => {
+it('enables swapCmdCtrl across darwin/non-darwin peers, updates on preference change, and forwards systemKey events', async () => {
   vi.stubGlobal('window', { electronAPI: { platform: 'darwin' } });
+  const systemKey = {
+    emit: null as
+      | ((event: import('../../../../shared/remoteDesktopViewer').RemoteViewerSystemKeyEvent) => void)
+      | null,
+  };
+  const openShortcutPermission = vi.fn(async () => true);
   let savedPrefs = { ...DEFAULT_VIEWER_PREFERENCES, privacyScreen: false };
   try {
     await fixture(undefined, false, {
       caps: { platform: 'win32' },
       api: {
+        onSystemKey: (listener) => {
+          systemKey.emit = listener;
+          return () => {
+            systemKey.emit = null;
+          };
+        },
+        openShortcutPermission,
         preferences: async (_generation, patch) => {
           if (patch) savedPrefs = { ...savedPrefs, ...patch };
           return savedPrefs;
@@ -819,6 +832,35 @@ it('enables swapCmdCtrl across darwin/non-darwin peers, updates on preference ch
     await controller.preference({ smartKeyMapping: true });
     expect(runtime.receive).toHaveBeenCalledWith({ type: 'keyMapping', swapCmdCtrl: true });
 
+    await expect(controller.openShortcutPermission()).resolves.toBe(false);
+    expect(openShortcutPermission).not.toHaveBeenCalled();
+    await controller.preference({ captureSystemShortcuts: true });
+    systemKey.emit?.({ kind: 'status', status: 'permission' });
+    expect(snapshot.shortcutCaptureStatus).toBe('permission');
+
+    const keyEvent = {
+      kind: 'key' as const,
+      code: 'Tab',
+      down: true,
+      ctrl: false,
+      alt: false,
+      shift: false,
+      meta: true,
+    };
+    systemKey.emit?.(keyEvent);
+    expect(runtime.receive).toHaveBeenCalledWith({ type: 'systemKey', ...keyEvent });
+
+    systemKey.emit?.({ kind: 'escape' });
+    expect(runtime.receive).toHaveBeenCalledWith({ type: 'systemKey', kind: 'escape' });
+
+    await controller.openShortcutPermission();
+    expect(openShortcutPermission).toHaveBeenCalledExactlyOnceWith();
+    expect(snapshot.shortcutCaptureStatus).toBe('idle');
+
+    await controller.preference({ captureSystemShortcuts: false });
+    runtime.receive.mockClear();
+    systemKey.emit?.(keyEvent);
+    expect(runtime.receive).not.toHaveBeenCalled();
     controller.dispose();
     runtime.receive.mockClear();
     await fixture(undefined, false, { caps: { platform: 'darwin' } });
@@ -901,6 +943,7 @@ it('syncs localIme preference to runtime, publishes composition updates, and cle
           connectionRoute: 'auto',
           localIme: savedLocalIme,
           smartKeyMapping: true,
+          captureSystemShortcuts: false,
         };
       },
     },
@@ -967,6 +1010,7 @@ const syncOn = async (clipboardSync: RemoteDesktopViewerApi['clipboardSync']) =>
         lockOnExit: false,
         localIme: false,
         smartKeyMapping: true,
+        captureSystemShortcuts: false,
         connectionRoute: 'auto',
       }),
     },
@@ -984,7 +1028,7 @@ it('uses the file bridge once per gesture and only replays plain paste when no f
     const files = vi.fn<NonNullable<RemoteDesktopViewerApi['files']>>().mockResolvedValue(true);
     const clipboardSync = vi.fn(async () => idle);
     await fixture(undefined, false, { caps: { desktopFiles: true, clipboardSync: true },
-      api: { files, clipboardSync, preferences: async () => ({ audio: true, privacyScreen: false, hostMute: false, clipboardSync: true, lockOnExit: false, localIme: false, smartKeyMapping: true, connectionRoute: 'auto' }) } });
+      api: { files, clipboardSync, preferences: async () => ({ audio: true, privacyScreen: false, hostMute: false, clipboardSync: true, lockOnExit: false, localIme: false, smartKeyMapping: true, captureSystemShortcuts: false, connectionRoute: 'auto' }) } });
     present();
     await vi.advanceTimersByTimeAsync(0);
     expect(runtime.receive.mock.calls.find(([m]) => m.type === 'init')?.[0]).toMatchObject({
@@ -1112,6 +1156,7 @@ it('a display switch that drops and regains control without a reconnect drops th
         lockOnExit: false,
         localIme: false,
         smartKeyMapping: true,
+        captureSystemShortcuts: false,
         connectionRoute: 'auto',
       }),
     },

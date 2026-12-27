@@ -51,6 +51,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { toast, ToastContainer } from '@/components/ui/toast';
+import { remoteSystemShortcuts } from './keyboardShortcuts';
 import { CustomResolution } from './CustomResolution';
 import { formatRemoteDisplayLabel, supportsWindowDisplay } from './displayChoices';
 import { isCrossPlatformKeyMapping } from '../../../shared/remoteDesktopViewer';
@@ -227,18 +228,19 @@ export function RemoteDesktopViewerWindow() {
     });
     const hidden = api.onHidden?.((value) => controller.current?.setHidden(value));
     const blur = () => {
-    activeDragCancelRef.current?.();
+      activeDragCancelRef.current?.();
       controller.current?.releaseInput();
       void api.inputFocus(generation.current, false).catch(() => {});
     };
-    const focus = (event: FocusEvent) => {
-      void api
-        .inputFocus(generation.current, (event.target as HTMLElement)?.id === 'keyboard-input')
-        .catch(() => {});
+    const isRemoteInput = (target: EventTarget | null) => {
+      const id = (target as HTMLElement | null)?.id;
+      return id === 'stage' || id === 'keyboard-input';
     };
-    // Programmatic blur (Ctrl+Alt+Esc, control loss) has no focusin; release shortcuts here too.
+    const focus = (event: FocusEvent) => {
+      void api.inputFocus(generation.current, isRemoteInput(event.target)).catch(() => {});
+    };
     const focusOut = (event: FocusEvent) => {
-      if ((event.target as HTMLElement)?.id !== 'keyboard-input') return;
+      if (!isRemoteInput(event.target) || isRemoteInput(event.relatedTarget)) return;
       void api.inputFocus(generation.current, false).catch(() => {});
     };
     document.addEventListener('focusin', focus);
@@ -628,12 +630,15 @@ export function RemoteDesktopViewerWindow() {
     </span>
   );
   const viewerPlatform = window.electronAPI?.platform ?? (isMac ? 'darwin' : 'win32');
-  const crossPlatformKeys =
-    isCrossPlatformKeyMapping(viewerPlatform, state?.caps?.platform);
+  const supportsCapture = viewerPlatform === 'darwin' || viewerPlatform === 'win32';
+  const systemShortcuts = desktop ? remoteSystemShortcuts(state?.caps?.platform) : [];
+  const crossPlatformKeys = isCrossPlatformKeyMapping(viewerPlatform, state?.caps?.platform);
+  const showKeyboardPanel = desktop && (supportsCapture || crossPlatformKeys || systemShortcuts.length > 0);
   const smartKeyMappingEnabled = state?.preferences.smartKeyMapping !== false;
+  const captureSystemShortcutsEnabled = state?.preferences.captureSystemShortcuts === true;
   useEffect(() => {
-    if (!crossPlatformKeys && settings === 'keyboard') setSettings(null);
-  }, [crossPlatformKeys, settings]);
+    if (!showKeyboardPanel && settings === 'keyboard') setSettings(null);
+  }, [showKeyboardPanel, settings]);
   const windowTracking = desktop && state?.caps?.windowDisplay && !state.window && !hasSiblingWindows;
   const windowTarget = windowTracking && namedDisplays.find((display) => display.id === state?.windowTarget);
   const preference = (key: 'privacyScreen' | 'hostMute' | 'clipboardSync' | 'lockOnExit') =>
@@ -1351,7 +1356,7 @@ export function RemoteDesktopViewerWindow() {
               {network}
             </div>
           </ViewerPanel>
-          {crossPlatformKeys && state && (
+          {showKeyboardPanel && (
             <ViewerPanel
               label={t('remoteDesktop.viewer.keyboardPanel')}
               icon={<Keyboard size={16} />}
@@ -1359,26 +1364,87 @@ export function RemoteDesktopViewerWindow() {
               restoreFocus={() => activePanel.current === null}
               onOpenChange={(open) => openPanel('keyboard', open)}
             >
-              <div className="remote-viewer-preference">
-                <label htmlFor="viewer-smart-key-mapping">
-                  <span>{t('remoteDesktop.viewer.smartKeyMapping')}</span>
-                  <Switch
-                    id="viewer-smart-key-mapping"
-                    checked={smartKeyMappingEnabled}
-                    disabled={!state.ready || state.closing}
-                    onCheckedChange={(enabled) =>
-                      void controller.current?.preference({ smartKeyMapping: enabled })
-                    }
-                  />
-                </label>
-                <p>
-                  {t(
-                    isMac
-                      ? 'remoteDesktop.viewer.smartKeyMappingMacHint'
-                      : 'remoteDesktop.viewer.smartKeyMappingWinHint',
+              {state && (
+                <>
+                  {crossPlatformKeys && (
+                    <div className="remote-viewer-preference">
+                      <label htmlFor="viewer-smart-key-mapping">
+                        <span>{t('remoteDesktop.viewer.smartKeyMapping')}</span>
+                        <Switch
+                          id="viewer-smart-key-mapping"
+                          checked={smartKeyMappingEnabled}
+                          disabled={!state.ready || state.closing}
+                          onCheckedChange={(enabled) =>
+                            void controller.current?.preference({ smartKeyMapping: enabled })
+                          }
+                        />
+                      </label>
+                      <p>
+                        {t(
+                          isMac
+                            ? 'remoteDesktop.viewer.smartKeyMappingMacHint'
+                            : 'remoteDesktop.viewer.smartKeyMappingWinHint',
+                        )}
+                      </p>
+                    </div>
                   )}
-                </p>
-              </div>
+                  {supportsCapture && (
+                    <div className="remote-viewer-preference">
+                      <label htmlFor="viewer-capture-system-shortcuts">
+                        <span>{t('remoteDesktop.viewer.captureSystemShortcuts')}</span>
+                        <Switch
+                          id="viewer-capture-system-shortcuts"
+                          checked={captureSystemShortcutsEnabled}
+                          disabled={!state.ready || state.closing}
+                          onCheckedChange={(enabled) =>
+                            void controller.current?.preference({ captureSystemShortcuts: enabled })
+                          }
+                        />
+                      </label>
+                      <p>{t('remoteDesktop.viewer.captureSystemShortcutsHint')}</p>
+                      {isMac &&
+                        captureSystemShortcutsEnabled &&
+                        state.shortcutCaptureStatus === 'permission' && (
+                          <div className="remote-viewer-shortcut-permission" role="status">
+                            <p>{t('remoteDesktop.viewer.shortcutPermissionHint')}</p>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => void controller.current?.openShortcutPermission()}
+                            >
+                              {t('remoteDesktop.viewer.openAccessibilitySettings')}
+                            </Button>
+                          </div>
+                        )}
+                    </div>
+                  )}
+                  {systemShortcuts.length > 0 && (
+                    <div className="remote-viewer-panel-section">
+                      <span className="text-12 font-medium text-[var(--text-secondary)]">
+                        {t('remoteDesktop.viewer.systemShortcuts')}
+                      </span>
+                      <div className="remote-viewer-shortcut-list">
+                        {systemShortcuts.map((item) => (
+                          <Button
+                            key={item.id}
+                            variant="secondary"
+                            tone="quiet"
+                            className="remote-viewer-shortcut-button"
+                            disabled={!state.controlling || state.controlPending || state.closing}
+                            onClick={() => {
+                              controller.current?.keys(item.codes);
+                              setSettings(null);
+                            }}
+                          >
+                            <span>{t(item.labelKey)}</span>
+                            <kbd className="remote-viewer-kbd font-mono">{item.keysLabel}</kbd>
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
             </ViewerPanel>
           )}
           <ViewerPanel

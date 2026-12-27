@@ -16,6 +16,8 @@ export const REMOTE_VIEWER = {
   LOCALE: 'remote-desktop-viewer:locale',
   FULLSCREEN: 'remote-desktop-viewer:fullscreen',
   RESIZE: 'remote-desktop-viewer:resize',
+  SYSTEM_KEY: 'remote-desktop-viewer:system-key',
+  SHORTCUT_PERMISSION: 'remote-desktop-viewer:shortcut-permission',
   INPUT_FOCUS: 'remote-desktop-viewer:input-focus',
   PREFERENCES: 'remote-desktop-viewer:preferences',
   SAFETY: 'remote-desktop-viewer:safety',
@@ -58,6 +60,7 @@ export interface RemoteViewerPreferences {
   connectionRoute: RemoteDesktopConnectionRoute;
   localIme: boolean;
   smartKeyMapping: boolean;
+  captureSystemShortcuts: boolean;
 }
 export const DEFAULT_VIEWER_PREFERENCES: RemoteViewerPreferences = {
   audio: true,
@@ -68,6 +71,7 @@ export const DEFAULT_VIEWER_PREFERENCES: RemoteViewerPreferences = {
   connectionRoute: 'auto',
   localIme: false,
   smartKeyMapping: true,
+  captureSystemShortcuts: false,
 };
 const DESKTOP_PLATFORMS = new Set(['darwin', 'win32', 'linux']);
 export function isCrossPlatformKeyMapping(
@@ -82,6 +86,20 @@ export function isCrossPlatformKeyMapping(
     (viewerPlatform === 'darwin') !== (hostPlatform === 'darwin')
   );
 }
+export type RemoteViewerShortcutCaptureStatus = 'idle' | 'active' | 'permission' | 'unavailable';
+export type RemoteViewerSystemKeyEvent =
+  | {
+      kind: 'key';
+      code: string;
+      down: boolean;
+      ctrl: boolean;
+      alt: boolean;
+      shift: boolean;
+      meta: boolean;
+      repeat?: boolean;
+    }
+  | { kind: 'escape' }
+  | { kind: 'status'; status: RemoteViewerShortcutCaptureStatus };
 export interface RemoteViewerSafety {
   privacyActive: boolean;
   notice: string | null;
@@ -168,6 +186,8 @@ export interface RemoteDesktopViewerApi {
   onCloseRequested(listener: (generation: number) => void): () => void;
   /** Native hide/minimize (incl. macOS Space switches and full occlusion) and show/restore. */
   onHidden?(listener: (hidden: boolean) => void): () => void;
+  onSystemKey?(listener: (event: RemoteViewerSystemKeyEvent) => void): () => void;
+  openShortcutPermission?(): Promise<boolean>;
   inputFocus(generation: number, focused: boolean): Promise<void>;
   preferences?(
     generation: number,

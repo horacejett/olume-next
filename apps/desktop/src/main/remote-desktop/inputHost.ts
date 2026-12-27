@@ -97,6 +97,9 @@ async function resolveBinary(): Promise<string> {
       digest.update(
         await fs.readFile(path.join(sourceRoot, 'windows-input', 'src', 'selection.rs')),
       );
+      digest.update(
+        await fs.readFile(path.join(sourceRoot, 'windows-input', 'src', 'shortcuts.rs')),
+      );
       digest.update(await fs.readFile(path.join(sourceRoot, 'windows-input', 'Cargo.toml')));
       digest.update(await fs.readFile(path.join(sourceRoot, 'windows-input', 'Cargo.lock')));
     }
@@ -261,11 +264,12 @@ export async function verifyDesktopOwner(
 export async function requestDesktopInputPermission(
   isCurrent: () => boolean,
   signal: AbortSignal,
-): Promise<void> {
-  if (process.platform !== 'darwin') return;
+): Promise<boolean> {
+  if (process.platform !== 'darwin') return true;
   const binary = await resolveBinary();
-  if (isCurrent())
-    await exec(binary, ['--request-permission'], { timeout: 5000, maxBuffer: 1024, signal });
+  if (!isCurrent()) return false;
+  const { stdout } = await exec(binary, ['--request-permission'], { timeout: 5000, maxBuffer: 1024, signal });
+  return stdout.trim() === 'ready';
 }
 
 export class DesktopInputHost {

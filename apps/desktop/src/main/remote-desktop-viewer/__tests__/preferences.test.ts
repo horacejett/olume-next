@@ -58,21 +58,28 @@ it('keeps legacy clipboard and privacy choices isolated from route preferences',
     .rejects.toThrow('INVALID_REQUEST');
 });
 
-it('defaults smartKeyMapping on, persists per device, and rejects non-booleans', async () => {
+it('defaults smartKeyMapping on and captureSystemShortcuts off, persists per device, and rejects non-booleans', async () => {
   expect(readViewerPreferences('computer')).toMatchObject({
     smartKeyMapping: true,
+    captureSystemShortcuts: false,
   });
   await writeViewerPreferences('computer', {
     smartKeyMapping: false,
+    captureSystemShortcuts: true,
   });
   expect(readViewerPreferences('computer')).toMatchObject({
     smartKeyMapping: false,
+    captureSystemShortcuts: true,
   });
   expect(readViewerPreferences('other')).toMatchObject({
     smartKeyMapping: true,
+    captureSystemShortcuts: false,
   });
   await expect(
     writeViewerPreferences('computer', { smartKeyMapping: 'yes' as unknown as boolean }),
+  ).rejects.toThrow('INVALID_REQUEST');
+  await expect(
+    writeViewerPreferences('computer', { captureSystemShortcuts: 1 as unknown as boolean }),
   ).rejects.toThrow('INVALID_REQUEST');
 });
 

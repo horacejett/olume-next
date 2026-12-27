@@ -13,6 +13,7 @@ const lifecycle = vi.hoisted(() => ({
   setControl: vi.fn(),
   selectDisplay: vi.fn(),
   switchInputSource: vi.fn(async () => true),
+  openShortcutPermission: vi.fn(async () => true),
   setFollowWindow: vi.fn<DesktopViewerController['setFollowWindow']>(),
   moveWindowHere: vi.fn<DesktopViewerController['moveWindowHere']>(async () => true),
   openDisplay: vi.fn<DesktopViewerController['openDisplay']>(async () => {}),
@@ -50,6 +51,7 @@ vi.mock('../viewerController', async (importOriginal) => ({
     dispose = lifecycle.disposed;
     releaseInput = lifecycle.releaseInput;
     switchInputSource = lifecycle.switchInputSource;
+    openShortcutPermission = lifecycle.openShortcutPermission;
     setControl = lifecycle.setControl;
     selectDisplay = lifecycle.selectDisplay;
     setFollowWindow = lifecycle.setFollowWindow;
@@ -136,6 +138,7 @@ it.each(clipboardNotices)('shows %s briefly without retry', async (notice) => {
       lockOnExit: false,
       localIme: false,
       smartKeyMapping: true,
+      captureSystemShortcuts: false,
       connectionRoute: 'auto',
     },
     safety: { privacyActive: false, notice, clipboardProgress: null },
@@ -250,6 +253,7 @@ it('confirms toolbar and native exits, keeps cancellation connected, and discard
       lockOnExit: false,
       localIme: false,
       smartKeyMapping: true,
+      captureSystemShortcuts: false,
       connectionRoute: 'auto',
     },
     safety: { privacyActive: false, notice: null, clipboardProgress: null },
@@ -336,6 +340,7 @@ it('hides view-only controls and enables desktop actions only after control is c
       lockOnExit: false,
       localIme: false,
       smartKeyMapping: true,
+      captureSystemShortcuts: false,
       connectionRoute: 'auto',
     },
     safety: { privacyActive: false, notice: null, clipboardProgress: null },
@@ -398,6 +403,7 @@ it('hides view-only controls and enables desktop actions only after control is c
       lockOnExit: true,
       localIme: false,
       smartKeyMapping: true,
+      captureSystemShortcuts: false,
       connectionRoute: 'auto',
     },
   };
@@ -512,6 +518,7 @@ it.each([
         lockOnExit: false,
         localIme: false,
         smartKeyMapping: true,
+        captureSystemShortcuts: false,
         connectionRoute: 'auto',
       },
       safety: { privacyActive: false, notice: null, clipboardProgress: null },
@@ -617,6 +624,7 @@ it('announces an active privacy screen without a banner or toolbar setting marke
         lockOnExit: false,
         localIme: false,
         smartKeyMapping: true,
+        captureSystemShortcuts: false,
         connectionRoute: 'auto',
       },
       safety: { privacyActive: true, notice: null, clipboardProgress: null },
@@ -733,11 +741,17 @@ it('releases shortcut capture when the picture input loses focus programmaticall
   });
   const view = render(<RemoteDesktopViewerWindow />);
   await act(async () => {});
+  const stage = view.container.querySelector<HTMLDivElement>('#stage')!;
   const input = view.container.querySelector<HTMLTextAreaElement>('#keyboard-input')!;
+  act(() => stage.focus());
+  expect(inputFocus).toHaveBeenLastCalledWith(1, true);
   act(() => input.focus());
   expect(inputFocus).toHaveBeenLastCalledWith(1, true);
-  // Ctrl+Alt+Esc and control loss blur the input without focusing another element.
   act(() => input.blur());
+  expect(inputFocus).toHaveBeenLastCalledWith(1, false);
+  act(() => stage.focus());
+  expect(inputFocus).toHaveBeenLastCalledWith(1, true);
+  act(() => stage.blur());
   expect(inputFocus).toHaveBeenLastCalledWith(1, false);
 });
 
@@ -790,6 +804,7 @@ it('offers native and follow window with confirmed dimensions and no separate mo
       lockOnExit: false,
       localIme: false,
       smartKeyMapping: true,
+      captureSystemShortcuts: false,
       connectionRoute: 'auto',
     },
     turnAvailable: null,
@@ -904,6 +919,7 @@ it('explains why a manual clipboard transfer failed and clears it on the next at
         lockOnExit: false,
         localIme: false,
         smartKeyMapping: true,
+        captureSystemShortcuts: false,
         connectionRoute: 'auto',
       },
       safety: { privacyActive: false, notice: null, clipboardProgress: null },
@@ -1014,6 +1030,7 @@ async function mountMultiDisplayViewer() {
       lockOnExit: false,
       localIme: false,
       smartKeyMapping: true,
+      captureSystemShortcuts: false,
       connectionRoute: 'auto',
     },
     safety: { privacyActive: false, notice: null, clipboardProgress: null },
@@ -1028,9 +1045,78 @@ async function mountMultiDisplayViewer() {
   return multi;
 }
 
-it('offers the shortcut mapping switch only when crossing platforms and closes a stale panel', async () => {
-  const multi = await mountMultiDisplayViewer();
-  await act(async () => lifecycle.update?.(multi));
+it('shows smart key mapping, fullscreen capture, permission prompt, and platform system shortcuts in the keyboard panel', async () => {
+  await i18n.changeLanguage('en');
+  fullscreen.isMac = true;
+  Object.defineProperty(window, 'electronAPI', {
+    configurable: true,
+    writable: true,
+    value: {
+      platform: 'darwin',
+      onFullscreenChange: () => () => {},
+      getFullscreenState: async () => false,
+      remoteDesktopViewer: {
+        onActive: () => () => {},
+        onLocale: () => () => {},
+        onCloseRequested: () => () => {},
+        state: async () => ({ generation: 1 }),
+        rendererReady: async () => {},
+        presentationReady: async () => {},
+        inputFocus: async () => {},
+        close: vi.fn(async () => {}),
+      },
+    },
+  });
+  render(<RemoteDesktopViewerWindow />);
+  await act(async () => {});
+
+  const makeSnapshot = (
+    platform: 'win32' | 'darwin',
+    shortcutCaptureStatus: ViewerSnapshot['shortcutCaptureStatus'] = 'idle',
+  ): ViewerSnapshot => ({
+    target: { deviceId: 'host-kb', name: 'Office-PC' },
+    ready: true,
+    controlling: true,
+    controlPending: false,
+    status: 'live',
+    error: null,
+    displayId: 'd1',
+    transport: 'direct',
+    latency: 5,
+    settings: { fps: 30, quality: 'auto', audio: true },
+    caps: {
+      version: 1,
+      enabled: true,
+      canControl: true,
+      platform,
+      displays: [{ id: 'd1', name: 'Main', width: 1920, height: 1080 }],
+    },
+    preferences: {
+      audio: true,
+      privacyScreen: false,
+      hostMute: false,
+      clipboardSync: false,
+      lockOnExit: false,
+      connectionRoute: 'auto',
+      localIme: false,
+      smartKeyMapping: true,
+      captureSystemShortcuts: true,
+    },
+    shortcutCaptureStatus,
+    turnAvailable: null,
+    safety: { privacyActive: false, notice: null, clipboardProgress: null },
+    receiveRate: null,
+    videoQuality: null,
+    closing: false,
+    credential: null,
+    credentialBusy: false,
+    credentialNotice: null,
+    fittedDisplay: null,
+    composition: null,
+  });
+
+  act(() => lifecycle.update?.(makeSnapshot('win32', 'permission')));
+
   fireEvent.click(
     screen.getByRole('button', { name: i18n.t('remoteDesktop.viewer.keyboardPanel') }),
   );
@@ -1040,11 +1126,35 @@ it('offers the shortcut mapping switch only when crossing platforms and closes a
   fireEvent.click(smartToggle);
   expect(lifecycle.preference).toHaveBeenCalledWith({ smartKeyMapping: false });
 
-  await act(async () => {
-    lifecycle.update?.({ ...multi, caps: { ...multi.caps!, platform: 'darwin' } });
+  const captureToggle = screen.getByLabelText(
+    i18n.t('remoteDesktop.viewer.captureSystemShortcuts'),
+  );
+  fireEvent.click(captureToggle);
+  expect(lifecycle.preference).toHaveBeenCalledWith({ captureSystemShortcuts: false });
+
+  const permButton = screen.getByRole('button', {
+    name: i18n.t('remoteDesktop.viewer.openAccessibilitySettings'),
   });
-  expect(screen.queryByRole('button', { name: i18n.t('remoteDesktop.viewer.keyboardPanel') })).toBeNull();
+  fireEvent.click(permButton);
+  expect(lifecycle.openShortcutPermission).toHaveBeenCalledOnce();
+
+  const cadButton = screen.getByRole('button', {
+    name: /Windows Security/i,
+  });
+  fireEvent.click(cadButton);
+  expect(lifecycle.keys).toHaveBeenCalledWith(['ControlLeft', 'AltLeft', 'Delete']);
+
+  act(() => lifecycle.update?.(makeSnapshot('darwin', 'idle')));
+  fireEvent.click(
+    screen.getByRole('button', { name: i18n.t('remoteDesktop.viewer.keyboardPanel') }),
+  );
+  expect(await screen.findByRole('button', { name: /Spotlight Search/i })).toBeTruthy();
   expect(screen.queryByLabelText(i18n.t('remoteDesktop.viewer.smartKeyMapping'))).toBeNull();
+  expect(
+    screen.queryByRole('button', {
+      name: i18n.t('remoteDesktop.viewer.openAccessibilitySettings'),
+    }),
+  ).toBeNull();
 });
 
 it('offers window following only on supported hosts and uses the same fallback display label as the tabs', async () => {
@@ -1202,6 +1312,7 @@ it('keeps fullscreen toolbar select tracking intact when display tabs unmount wi
       lockOnExit: false,
       localIme: false,
       smartKeyMapping: true,
+      captureSystemShortcuts: false,
       connectionRoute: 'auto',
     },
     safety: { privacyActive: false, notice: null, clipboardProgress: null },
@@ -1312,6 +1423,7 @@ it('shows one-click multi-display window action only when host supports multiDis
       lockOnExit: false,
       localIme: false,
       smartKeyMapping: true,
+      captureSystemShortcuts: false,
       connectionRoute: 'auto',
     },
     safety: { privacyActive: false, notice: null, clipboardProgress: null },
@@ -1569,6 +1681,7 @@ it('closes a Windows child display window directly back to main without disconne
         lockOnExit: false,
         localIme: false,
         smartKeyMapping: true,
+        captureSystemShortcuts: false,
         connectionRoute: 'auto',
       },
       safety: { privacyActive: false, notice: null, clipboardProgress: null },
@@ -1615,6 +1728,7 @@ it('switches connection route from Display & Sound and explains when relay has n
       lockOnExit: false,
       localIme: false,
       smartKeyMapping: true,
+      captureSystemShortcuts: false,
       connectionRoute: 'auto',
     },
     turnAvailable: null,
@@ -1703,6 +1817,7 @@ it('exposes the remote input source switcher, local IME toggle, and visible comp
       connectionRoute: 'auto',
       localIme: false,
       smartKeyMapping: true,
+      captureSystemShortcuts: false,
     },
     turnAvailable: null,
     safety: { privacyActive: false, notice: null, clipboardProgress: null },
