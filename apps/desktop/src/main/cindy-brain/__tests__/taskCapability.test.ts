@@ -76,7 +76,7 @@ describe('explicit task capability approval', () => {
     });
     const event = { sender: { isDestroyed: () => false } };
     const ask = () => request(event, '_ns__team__p', 'event:task-state');
-    await expect(request(event, 'p', 'event:message')).rejects.toThrow('INVALID_PARAMS');
+    await expect(request(event, 'p', 'event:unknown')).rejects.toThrow('INVALID_PARAMS');
     expect(await request(event, 'p', 'event:task-state')).toEqual({ granted: false });
     expect(confirm).not.toHaveBeenCalled();
     for (let i = 0; i < 3; i++) expect(await ask()).toEqual({ granted: false });
@@ -95,7 +95,8 @@ describe('explicit task capability approval', () => {
     ghost.manifest.slots = ['subscribe'];
     delete ghost.manifest.agent;
     ghost.manifest.subscribe = { topics: ['task-state', 'message'] };
-    expect(pluginEventTopic('event:message')).toBeUndefined();
+    expect(pluginEventTopic('event:message')).toBe('message');
+    expect(pluginEventTopic('event:tool-execution')).toBe('tool-execution');
     let active = true;
     const approve = vi.fn(async () => { ghost.approvedEventTopics = ['task-state']; return true; });
     const confirm = vi.fn(async () => false).mockImplementationOnce(async () => { active = false; return true; })

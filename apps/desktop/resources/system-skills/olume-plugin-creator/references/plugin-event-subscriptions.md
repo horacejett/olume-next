@@ -102,6 +102,12 @@ cindy.onHostMessage(function (msg) {
 });
 ```
 
+### 消息内容与工具执行
+
+- 在 `subscribe.topics` 声明 `message`，经用户授权后使用 `did-message-created` 读取本机保存的用户消息和 AI 回复。按 `sessionId` 和 `messageId` 更新记录。同一消息可能再次通知。附件用 `attachment_index` 和文件名标识。使用 `historyCursor` 继续查询时仍需相应的历史访问权限。
+- 声明 `tool-execution`，经用户单独授权后使用 `did-tool-execution` 观察工具调用、结果和错误。读取 `data.eventType` 和 `data.payload`。敏感字段、媒体和过长内容会经过处理，遇到 `truncated` 时不要将结果视为完整原文。
+- 两项均按具体安装实例确认。已有插件可在本机插件详情中逐项授权。仅有任务控制或状态权限的插件无法接收上述事件。
+
 ### 任务状态通知
 
 在清单中声明 `"subscribe": { "topics": ["task-state"] }`。用户在安装或更新时单独确认这项权限。

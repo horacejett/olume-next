@@ -38,6 +38,7 @@ import {
   type GhostScheduleRunPointData,
   GHOST_ASSISTANT_HOOK_TIMEOUT_MS,
   GHOST_DID_EVENT_TOPICS,
+  GHOST_APPROVABLE_EVENT_TOPICS,
   GHOST_HOOK_FUSE_THRESHOLD,
   GHOST_HOOK_REWRITE_MAX_CHARS,
   GHOST_HOOK_TIMEOUT_MS,
@@ -225,17 +226,17 @@ export class GhostSubscriptionGateway {
     if (!Object.hasOwn(GHOST_DID_EVENT_TOPICS, name) || GHOST_DID_EVENT_TOPICS[name] !== topic) return;
     for (const candidate of ghosts) {
       if (!candidate.enabled || !candidate.manifest.subscribe?.topics?.includes(topic)) continue;
-      if (topic !== 'task-state') {
+      if (!GHOST_APPROVABLE_EVENT_TOPICS.some(supported => supported === topic)) {
         this.dispatchTo(candidate, topic, name, data);
         continue;
       }
       if (!ghostTaskEventApproved(candidate, topic)) continue;
-      const ghost = this.liveRecipient(installedGhostStoragePart(candidate), candidate);
+      const ghost = this.liveRecipient(installedGhostStoragePart(candidate), candidate, topic);
       if (ghost) this.dispatchTo(ghost, topic, name, data);
     }
   }
 
-  private liveRecipient(id: string, recipient: InstalledGhost, requireRunning = false): InstalledGhost | null {
+  private liveRecipient(id: string, recipient: InstalledGhost, topic: GhostSubscribeTopic, requireRunning = false): InstalledGhost | null {
     try {
       const live = this.deps.findGhostForDelivery
         ? this.deps.findGhostForDelivery(id)
@@ -243,7 +244,7 @@ export class GhostSubscriptionGateway {
       // The gateway already binds the owner scope. Compare path, physical key, delivery
       // namespace and receipt revision, including a namespace stamped in place.
       if (!live?.enabled || installedGhostStoragePart(live) !== id ||
-          !ghostTaskEventApproved(live, 'task-state') ||
+          !ghostTaskEventApproved(live, topic) ||
           installedGhostMutationTargetToken(live, '') !== installedGhostMutationTargetToken(recipient, '') ||
           (requireRunning && this.deps.isRunningInstall && !this.deps.isRunningInstall(live))) return null;
       return live;
@@ -297,11 +298,11 @@ export class GhostSubscriptionGateway {
       ts: this.deps.now(),
       data,
     };
-    if (topic === 'task-state') this.contentRecipients.set(evt, ghost);
+    if (GHOST_APPROVABLE_EVENT_TOPICS.some(supported => supported === topic)) this.contentRecipients.set(evt, ghost);
 
     // 直投条件:在跑 + 缓冲已清 + 无唤醒在途——三者缺一都排队,否则新事件
     // 会插到缓冲里旧事件前面(seq 乱序)。投递失败(刚崩窗口期)同样回落缓冲。
-    if (this.deps.isRunning(ghostId) && e.buffer.length === 0 && !e.waking) {
+    if (topic !== 'tool-execution' && this.deps.isRunning(ghostId) && e.buffer.length === 0 && !e.waking) {
       if (this.sendOne(ghostId, e, evt, ownerScope)) return;
     }
     this.buffer(ghost, e, evt, ownerScope);
@@ -322,7 +323,7 @@ export class GhostSubscriptionGateway {
     // Buffered events are bound to one install. A changed/revoked recipient consumes
     // the entry without delivery, so later approval cannot replay stale state.
     const recipient = this.contentRecipients.get(evt);
-    const live = recipient ? this.liveRecipient(ghostId, recipient, true) : null;
+    const live = recipient && 'topic' in evt ? this.liveRecipient(ghostId, recipient, evt.topic, true) : null;
     if (recipient && !live) return true;
     const payload = e.pendingDropped > 0 ? { ...evt, dropped: e.pendingDropped } : evt;
     try {
@@ -346,19 +347,20 @@ export class GhostSubscriptionGateway {
       e.pendingDropped += 1;
     }
     e.buffer.push(evt);
-    this.kickWake(ghost, e, ownerScope);
+    this.kickWake(ghost, e, ownerScope, 'topic' in evt && evt.topic === 'tool-execution');
   }
 
   /** 事件到达即按需拉起(去重:唤醒在途不重复 spawn),醒后顺序补投。 */
-  private kickWake(ghost: InstalledGhost, e: SubEntry, ownerScope: unknown): void {
+  private kickWake(ghost: InstalledGhost, e: SubEntry, ownerScope: unknown, deferRunning = false): void {
     if (e.waking) return;
     if (!this.ownerScopeUsable(ownerScope)) {
       this.invalidateOwner(installedGhostStoragePart(ghost), e);
       return;
     }
     e.waking = true;
-    void this.deps
-      .wake(ghost)
+    const ready = deferRunning && this.deps.isRunning(installedGhostStoragePart(ghost))
+      ? Promise.resolve() : this.deps.wake(ghost);
+    void ready
       .then(() => {
         if (this.entries.get(installedGhostStoragePart(ghost)) !== e) return;
         if (!this.ownerScopeUsable(ownerScope)) {

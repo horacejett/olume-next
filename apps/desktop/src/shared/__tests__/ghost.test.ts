@@ -2163,7 +2163,7 @@ describe('ghost · subscribe 订阅详单校验(卡槽①,2026-07-12)', () => {
       expect.objectContaining({ key: 'subscribe:topics:tool-execution', labelKey: 'subscribeToolExecution', detailKey: 'subscribeToolExecutionDetail' }),
     ]));
     expect(ghostPermissionItems(result.manifest).filter(item => item.kind === 'subscribe').map(item => item.key))
-      .toEqual(['subscribe:topics']);
+      .toEqual(['subscribe:topics:tool-execution', 'subscribe:topics']);
     const old = validateGhostManifest(withSub({ topics: ['turn'] }));
     expect(old.ok && ghostPermissionItems(old.manifest).some(item => item.key === 'subscribe:topics:tool-execution')).toBe(false);
   });
@@ -2176,11 +2176,12 @@ describe('ghost · subscribe 订阅详单校验(卡槽①,2026-07-12)', () => {
     expect(declaredGhostTaskEventTopics(result.manifest)).toEqual([
       'message', 'tool-execution', 'native-recovery', 'composer-state',
     ]);
-    expect(GHOST_SUBSCRIBE_TOPICS).toEqual(['turn', 'session', 'activity', 'task-state']);
-    expect(ghostPermissionItems(result.manifest).filter(item => item.kind === 'subscribe')).toEqual([]);
+    expect(GHOST_SUBSCRIBE_TOPICS).toEqual(['turn', 'session', 'activity', 'message', 'task-state', 'tool-execution']);
+    expect(ghostPermissionItems(result.manifest).filter(item => item.kind === 'subscribe').map(item => item.key))
+      .toEqual(['subscribe:topics:message', 'subscribe:topics:tool-execution']);
     const base = validateGhostManifest(withSub({ topics: ['future-topic'] }));
     if (!base.ok) throw new Error(base.reason);
-    expect(ghostPermissionProjectionFingerprint(result.manifest)).toBe(ghostPermissionProjectionFingerprint(base.manifest));
+    expect(ghostPermissionProjectionFingerprint(result.manifest)).not.toBe(ghostPermissionProjectionFingerprint(base.manifest));
     expect(ghostSubscribeAuthorizationWithinCap(base.manifest, result.manifest)).toBe(false);
     expect(ghostSubscribeAuthorizationWithinCap(result.manifest, base.manifest)).toBe(true);
     for (const invalid of [['message', 'message'], ['task state'], ['tool-execution', 4]]) {
@@ -2209,7 +2210,7 @@ describe('ghost · subscribe 订阅详单校验(卡槽①,2026-07-12)', () => {
     expect(ghostTopicPermissionItems(manifest, ['task-state', 'message']).map(item => item.key))
       .toEqual(['subscribe:topics:message', 'subscribe:topics:task-state']);
     expect(ghostPermissionItems(manifest).filter(item => item.kind === 'subscribe').map(item => item.key))
-      .toEqual(['subscribe:topics:task-state', 'subscribe:topics', 'subscribe:topics:activity']);
+      .toEqual(['subscribe:topics:message', 'subscribe:topics:task-state', 'subscribe:topics:tool-execution', 'subscribe:topics', 'subscribe:topics:activity']);
   });
 
   it('topics 合法值放行并归一化进清单', () => {

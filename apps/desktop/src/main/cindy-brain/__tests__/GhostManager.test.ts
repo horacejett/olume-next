@@ -430,11 +430,11 @@ describe('GhostManager · 存量插件一次性迁移(§5 升级无感)', () => 
         previous, validated.manifest, digest);
       assertGhostInstallConsent(decision, previous, validated.manifest, digest);
       const opts = { approvedEventTopics: confirmedEventTopics(decision, previous, validated.manifest), expectedPackageSha256: digest };
-      expect(opts.approvedEventTopics).toEqual(version === '1.0.1' ? ['task-state'] : []);
+      expect(opts.approvedEventTopics).toEqual(version === '1.0.1' ? ['message', 'task-state'] : []);
       const result = previous
         ? await manager.update(pkg, { ...opts, expectedInstalledApproval: ghostInstallApprovalToken(previous.approval) })
         : await manager.install(pkg, opts);
-      expect(result).toHaveProperty('ghost.approvedEventTopics', ['task-state']);
+      expect(result).toHaveProperty('ghost.approvedEventTopics', ['message', 'task-state']);
       publish(); // No replay to a newly approved or replaced install through the previous index.
       expect(sendToGhost).not.toHaveBeenCalled();
       index.replace(manager.list(), owner);

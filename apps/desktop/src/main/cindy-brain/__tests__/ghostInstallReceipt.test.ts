@@ -366,8 +366,8 @@ describe('GhostInstallReceiptStore cleanup', () => {
       await fs.promises.writeFile(file, JSON.stringify({ ...raw, approvedEventTopics }));
       const loaded = store.read('hello');
       if (loaded.state !== 'approved') throw new Error('fixture not approved');
-      expect(loaded.receipt.approvedEventTopics).toEqual(Array.isArray(approvedEventTopics) &&
-        approvedEventTopics.includes('task-state') ? ['task-state'] : undefined);
+      expect(loaded.receipt.approvedEventTopics).toEqual(!Array.isArray(approvedEventTopics) ? undefined :
+        approvedEventTopics.includes('task-state') ? ['message', 'task-state'] : ['message']);
     }
     raw.manifest.subscribe.topics = ['session'];
     await fs.promises.writeFile(file, JSON.stringify({ ...raw, approvedEventTopics: ['task-state'] }));

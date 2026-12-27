@@ -2797,6 +2797,7 @@ export function createGhostSessionTap(sessionId: string): {
   let activity: GhostActivityTracker | null = null;
   /** 拆线不可逆:资格判定是异步的,回调必须知道自己已经没有归属会话了。 */
   let disposed = false;
+  const tapOwner = getGhostOwnerPushStamp();
   // 资格判定**惰性化 + 可重试**:接线发生在启动重连期,DbClient 可能还没
   // 就绪——判定挪到第一个事件到达时(用户已在交互,DB 必然可用);暂时性
   // 失败(retry)不定性,下个事件再试,封顶后放弃(防怪会话反复打 DB)。
@@ -2889,6 +2890,11 @@ export function createGhostSessionTap(sessionId: string): {
   return {
     handleEvent(ev) {
       if (disposed) return;
+      if (taskEventIndex.wantsToolEvent(ev.type) && tapOwner && isGhostOwnerStampCurrent(tapOwner) &&
+          !isAppSessionBoundaryPending() && !isProvisionalSession(sessionId)) {
+        try { taskEventIndex.publishTool(sessionId, ev, tapOwner, getGhostSubscriptionGateway); }
+        catch { log.warn('tool observation projection failed'); }
+      }
       // 记来源要在过滤**之前**:自动化轮次的事件正是"当前轮次不是用户发起"的唯一线索。
       origin.noteEvent(ev);
       const isChildReceipt = ev.type === 'account_usage' && isIndependentChildUsageReceipt(ev.data);

@@ -657,9 +657,9 @@ export interface GhostCindyNeeds {
 /**
  * 本机支持的通知主题。协议清单还会保留新版本的声明，不能据此开放通知。
  * turn 包括轮次与独立子任务用量，session 包括会话切换与标题变更，
- * activity 只暴露思考、审批和等待输入的起止时机，task-state 单独授权任务状态变化。
+ * activity 只暴露思考、审批和等待输入的起止时机，消息、任务状态和工具事件分别授权。
  */
-export const GHOST_APPROVABLE_EVENT_TOPICS = ['task-state'] as const satisfies readonly GhostDeclaredSubscribeTopic[];
+export const GHOST_APPROVABLE_EVENT_TOPICS = ['message', 'task-state', 'tool-execution'] as const satisfies readonly GhostDeclaredSubscribeTopic[];
 export type GhostApprovableEventTopic = (typeof GHOST_APPROVABLE_EVENT_TOPICS)[number];
 export const GHOST_SUBSCRIBE_TOPICS = ['turn', 'session', 'activity', ...GHOST_APPROVABLE_EVENT_TOPICS] as const satisfies readonly GhostDeclaredSubscribeTopic[];
 export type GhostSubscribeTopic = (typeof GHOST_SUBSCRIBE_TOPICS)[number];
@@ -8146,6 +8146,8 @@ export type GhostDidEventName =
   | 'did-session-archived'
   | 'did-session-switched'
   | 'did-session-updated'
+  | 'did-message-created'
+  | 'did-tool-execution'
   | 'did-task-state-changed'
   | GhostActivityEventName;
 
@@ -8158,6 +8160,8 @@ export const GHOST_DID_EVENT_TOPICS = Object.freeze({
   'did-session-archived': 'session',
   'did-session-switched': 'session',
   'did-session-updated': 'session',
+  'did-message-created': 'message',
+  'did-tool-execution': 'tool-execution',
   'did-task-state-changed': 'task-state',
   'did-thinking-start': 'activity',
   'did-thinking-end': 'activity',
@@ -8249,14 +8253,25 @@ export interface GhostEventInteractionActivityData {
 
 export type GhostEventActivityData = GhostEventThinkingData | GhostEventInteractionActivityData;
 
-export interface GhostTaskStateEventData {
+export interface GhostToolExecutionData {
   sessionId: string;
-  state: Record<string, unknown>;
+  eventType: string;
+  source?: string;
+  payload: unknown;
+  truncated?: true;
+}
+export interface GhostTaskEventData {
+  sessionId: string;
+  messageId?: string;
+  role?: 'user' | 'assistant';
+  content?: unknown;
+  createdAt?: string;
+  historyCursor?: string;
+  state?: Record<string, unknown>;
 }
 
-/** 所有 did- 旁听事件共享的安全元数据载荷。 */
 export type GhostDidEventData =
-  GhostTaskStateEventData | GhostEventTurnStartData | GhostEventTurnEndData | GhostEventSubagentUsageData | GhostEventSessionData | GhostEventSessionUpdatedData | GhostEventActivityData;
+  GhostTaskEventData | GhostToolExecutionData | GhostEventTurnStartData | GhostEventTurnEndData | GhostEventSubagentUsageData | GhostEventSessionData | GhostEventSessionUpdatedData | GhostEventActivityData;
 
 export type GhostMessageHookData = { sessionId: string; text: string; model?: string };
 

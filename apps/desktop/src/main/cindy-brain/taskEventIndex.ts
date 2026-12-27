@@ -1,17 +1,34 @@
+import { encodeCursor } from '@cindy/mcps/history-cursor';
 import type { DataOwnerPushStamp } from '../../shared/dataOwnerPush.js';
 import {
   declaredGhostTaskEventTopics, ghostTaskEventApproved,
-  type GhostTaskEventTopic, type InstalledGhost,
+  type GhostTaskEventTopic, type GhostTaskEventData, type InstalledGhost,
 } from '../../shared/ghost.js';
 import type { TaskChangeEvent } from '../localDb/taskEvents.js';
+import { tryGetDbClient } from '../localDb/client/current.js';
+import { createLogger } from '../logger.js';
 import type { GhostSubscriptionGateway } from './subscriptionGateway.js';
+import { isToolExecutionEvent, projectToolExecutionEvent } from './toolExecutionEvents.js';
+
+const log = createLogger('ghost-task-events');
 
 export class GhostTaskEventIndex {
   private owner: DataOwnerPushStamp | undefined;
   private readonly topics = new Map<GhostTaskEventTopic, InstalledGhost[]>();
 
+  wantsToolEvent(type: string): boolean { return this.topics.has('tool-execution') && isToolExecutionEvent(type); }
+
+  publishTool(sessionId: string, event: { type: string; data?: unknown; source?: string },
+    owner: DataOwnerPushStamp, gateway: () => GhostSubscriptionGateway): void {
+    const ghosts = this.topics.get('tool-execution');
+    if (!ghosts?.length || !this.owner || owner.dataOwnerId !== this.owner.dataOwnerId
+      || owner.ownerGeneration !== this.owner.ownerGeneration || !isToolExecutionEvent(event.type)) return;
+    gateway().publishIndexed(ghosts, 'tool-execution', 'did-tool-execution', projectToolExecutionEvent(sessionId, event));
+  }
+
   subscribedKinds(): TaskChangeEvent['kind'][] {
-    return this.topics.has('task-state') ? ['state'] : [];
+    return [...(this.topics.has('message') ? ['message' as const] : []),
+      ...(this.topics.has('task-state') ? ['state' as const] : [])];
   }
 
   replace(ghosts: InstalledGhost[], owner?: DataOwnerPushStamp): void {
@@ -28,13 +45,35 @@ export class GhostTaskEventIndex {
     }
   }
 
-  publish(event: TaskChangeEvent, owner: DataOwnerPushStamp, gateway: () => GhostSubscriptionGateway): void {
+  publish(event: TaskChangeEvent, owner: DataOwnerPushStamp, gateway: () => GhostSubscriptionGateway,
+    pendingRecipients?: InstalledGhost[]): void {
     if (!this.owner || owner.dataOwnerId !== this.owner.dataOwnerId || owner.ownerGeneration !== this.owner.ownerGeneration) return;
-    const ghosts = this.topics.get('task-state');
-    if (!ghosts?.length) return;
-    gateway().publishIndexed(ghosts, 'task-state', 'did-task-state-changed', {
-      sessionId: event.sessionId, state: taskState(event.state),
-    });
+    const topic = event.kind === 'message' ? 'message' : 'task-state';
+    const subscribed = this.topics.get(topic);
+    if (!subscribed?.length) return;
+    const ghosts = pendingRecipients ?? subscribed;
+    let data: GhostTaskEventData;
+    if (event.kind === 'message') {
+      const msg = event.message;
+      if (msg.role !== 'user' && msg.role !== 'assistant') return;
+      if (msg.rowid === undefined) {
+        const db = tryGetDbClient();
+        if (!db) return;
+        void db.queryOne<{ rowid: number }>(
+          'SELECT rowid FROM messages WHERE id = ? AND session_id = ? AND rewind_at IS NULL', [msg.id, event.sessionId],
+        ).then(row => {
+          if (!row || !Number.isSafeInteger(row.rowid) || row.rowid < 1 || db !== tryGetDbClient()) return;
+          this.publish({ ...event, message: { ...msg, rowid: row.rowid } }, owner, gateway, ghosts);
+        }).catch(() => log.warn('committed message cursor lookup failed'));
+        return;
+      }
+      data = { sessionId: event.sessionId, messageId: msg.id, role: msg.role,
+        content: taskMessageContent(msg.content), createdAt: msg.createdAt,
+        historyCursor: encodeCursor({ createdAt: Date.parse(msg.createdAt), id: msg.id, rowid: msg.rowid }) };
+    } else {
+      data = { sessionId: event.sessionId, state: taskState(event.state) };
+    }
+    gateway().publishIndexed(ghosts, topic, event.kind === 'message' ? 'did-message-created' : 'did-task-state-changed', data);
   }
 }
 
@@ -50,4 +89,24 @@ function taskState(raw: Record<string, unknown>): Record<string, unknown> {
     ].filter(key => key in activity).map(key => [key, activity[key]]));
   }
   return result;
+}
+
+function taskMessageContent(raw: unknown): unknown {
+  let parsed = raw;
+  if (typeof raw === 'string') { try { parsed = JSON.parse(raw); } catch { return raw; } }
+  if (Array.isArray(parsed)) {
+    const blockTypes = ['text', 'image', 'image_url', 'file', 'document', 'thinking', 'redacted_thinking'];
+    if (!parsed.some(item => blockTypes.includes(item?.type))) return raw;
+    return { text: parsed.filter(item => item?.type === 'text' && typeof item.text === 'string').map(item => item.text).join('\n') };
+  }
+  if (!parsed || typeof parsed !== 'object') return raw;
+  const record = parsed as Record<string, unknown>;
+  const attachments = [...(Array.isArray(record.images) ? record.images : []), ...(Array.isArray(record.files) ? record.files : [])];
+  if (!attachments.length) return raw;
+  return { ...(typeof record.text === 'string' ? { text: record.text } : {}),
+    ...(attachments.length ? { attachments: attachments.map((value, attachment_index) => {
+      const item = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+      const name = String(item.originalName ?? item.name ?? 'attachment').split(/[\\/]/).pop();
+      return { attachment_index, name, ...(typeof item.mimeType === 'string' ? { mimeType: item.mimeType } : {}) };
+    }) } : {}) };
 }

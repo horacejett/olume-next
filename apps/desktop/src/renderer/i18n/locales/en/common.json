@@ -7866,6 +7866,8 @@
         "subscribeNativeRecoveryDetail": "Receives engine status for retries, context compaction, and session stops.",
         "subscribeComposerState": "Composer snapshot events",
         "subscribeComposerStateDetail": "Receives unsent draft text, attachment metadata, pending runtime settings, and the context token count for the open local session.",
+        "subscribeMessageRequest": "Allow access to message content",
+        "subscribeToolExecutionRequest": "Allow access to tool execution details",
         "subscribeTaskStateRequest": "Allow task status notifications",
         "subscribeTaskState": "Session state events",
         "subscribeTaskStateDetail": "Receives task state changes such as running, waiting, completion, archiving, restoration and deletion. Excludes message text, tool arguments and attachments.",

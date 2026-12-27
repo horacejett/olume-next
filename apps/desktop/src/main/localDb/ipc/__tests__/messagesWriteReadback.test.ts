@@ -67,6 +67,7 @@ vi.mock('../../../device-link/broadcast-tap', () => ({
 }));
 vi.mock('../../client/current', () => ({
   getDbClient: () => h.client,
+  tryGetDbClient: () => h.client,
 }));
 
 import { broadcastMessageRow, createMessage, updateMessageContent } from '../messages';
@@ -110,6 +111,7 @@ function setupDb(): void {
       return runInprocTx(sqlite, { name, args });
     }),
     exec: vi.fn(async (sql: string, params: unknown[] = []) => h.sqlite!.prepare(sql).run(...params)),
+    queryOne: vi.fn(async (sql: string, params: unknown[] = []) => h.sqlite!.prepare(sql).get(...params)),
     query: vi.fn(async (sql: string, params: unknown[] = []) => h.sqlite!.prepare(sql).all(...params)),
   };
 }
@@ -121,6 +123,38 @@ describe('message write paths avoid large-content readback', () => {
     h.queries.length = 0;
     h.mediaRefCalls.length = 0;
     setupDb();
+  });
+
+  it('publishes only saved conversation rows with a matching history cursor for the active owner', async () => {
+    const { getSafeDataOwnerPushStamp } = await import('../../../device-link/broadcast-tap');
+    const { GhostTaskEventIndex } = await import('../../../cindy-brain/taskEventIndex');
+    const { setTaskChangeListener } = await import('../../taskEvents');
+    const { decodeCursor } = await import('@cindy/mcps/history-cursor');
+    const index = new GhostTaskEventIndex();
+    const owner = { dataOwnerId: 'account', ownerGeneration: 2 };
+    const publishIndexed = vi.fn();
+    const reader = { enabled: true, approval: { state: 'approved', revision: 'r1' }, approvedEventTopics: ['message'],
+      manifest: { subscribe: { topics: ['message'] } } } as import('../../../../shared/ghost').InstalledGhost;
+    index.replace([reader], owner);
+    vi.mocked(getSafeDataOwnerPushStamp).mockReturnValue(owner);
+    setTaskChangeListener((event, stamp) => index.publish(event, stamp,
+      () => ({ publishIndexed }) as unknown as import('../../../cindy-brain/subscriptionGateway').GhostSubscriptionGateway),
+    index.subscribedKinds());
+    try {
+      const row = await createMessage('s1', { clientId: 'reply', role: 'assistant', content: 'saved reply' });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(publishIndexed).toHaveBeenCalledExactlyOnceWith([reader], 'message', 'did-message-created',
+        expect.objectContaining({ sessionId: 's1', messageId: row.id, content: 'saved reply' }));
+      const cursor = decodeCursor(publishIndexed.mock.calls[0]![3].historyCursor);
+      expect(cursor).toMatchObject({ id: row.id, rowid: 1 });
+      vi.mocked(getSafeDataOwnerPushStamp).mockReturnValue({ ...owner, ownerGeneration: 3 });
+      broadcastMessageRow('s1', row);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(publishIndexed).toHaveBeenCalledOnce();
+    } finally {
+      setTaskChangeListener(undefined);
+      vi.mocked(getSafeDataOwnerPushStamp).mockReturnValue(undefined);
+    }
   });
 
   it('commits the IM image reference before model dispatch and retains it after an upstream rejection', async () => {

@@ -45,6 +45,8 @@ function isSupportedEvent(scenario: Scenario): scenario is SupportedEvent {
 
 function eventData(scenario: SupportedEvent): GhostDidEventData {
   switch (scenario.name) {
+    case 'did-message-created':
+      return { sessionId, messageId: 'forge-example-message', createdAt: '2026-01-01T00:00:00.000Z', ...scenario.data };
     case 'did-thinking-start':
     case 'did-thinking-end':
       return { sessionId, blockId: 'forge-example-block' };

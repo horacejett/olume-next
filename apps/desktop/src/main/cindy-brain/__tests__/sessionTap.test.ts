@@ -6,13 +6,22 @@ import {
   isIndependentChildUsageReceipt,
 } from '../subscriptionGateway.js';
 
+import { GhostTaskEventIndex } from '../taskEventIndex.js';
+import type { InstalledGhost } from '../../../shared/ghost.js';
+
+const owner = { dataOwnerId: 'test', ownerGeneration: 2 };
+const taskEventIndex = new GhostTaskEventIndex();
+const current = vi.fn(() => true);
+const publishIndexed = vi.fn();
 const publish = vi.fn();
 const { createGhostSessionTap } = createGhostProductionCallbacks<Pick<typeof import('../index.js'), 'createGhostSessionTap'>>({
   functions: ['createGhostSessionTap'],
 })({
   GhostActivityTracker, GhostTapPendingQueue, GhostTurnOriginTracker, GhostTurnTranslator,
   isIndependentChildUsageReceipt,
-  getGhostSubscriptionGateway: () => ({ publish }),
+  getGhostSubscriptionGateway: () => ({ publish, publishIndexed }),
+  getGhostOwnerPushStamp: () => owner, isGhostOwnerStampCurrent: current,
+  isAppSessionBoundaryPending: () => false, isProvisionalSession: () => false, taskEventIndex,
   isGhostEligibleSession: async (agentKind: string) => ({ outcome: 'eligible', agentKind }),
   log: { debug: vi.fn(), warn: vi.fn() },
 });
@@ -69,6 +78,29 @@ it.each(['pi', 'codex'] as const)('delivers a late %s child receipt stamped with
     expect(publish.mock.calls.map(call => call[1])).toEqual(['did-turn-start', 'did-subagent-usage']);
     expect(publish.mock.calls[1]![2].requests).toMatchObject([{ agentRole: 'subagent', includedInTurnTotal: false, inputTokens: 9 }]);
   } finally {
+    tap.dispose();
+  }
+});
+
+it('forwards tool events through the live tap only while the captured owner is current', () => {
+  const reader = { enabled: true, manifest: { subscribe: { topics: ['tool-execution'] } },
+    approval: { state: 'approved', revision: 'r1' }, approvedEventTopics: ['tool-execution'] } as InstalledGhost;
+  const event = { type: 'tool_use', source: 'pi', data: { toolName: 'Read' } };
+  const tap = createGhostSessionTap('task');
+  try {
+    tap.handleEvent(event);
+    taskEventIndex.replace([reader], owner);
+    tap.handleEvent(event);
+    current.mockReturnValue(false);
+    tap.handleEvent(event);
+    tap.dispose();
+    current.mockReturnValue(true);
+    tap.handleEvent(event);
+    expect(publishIndexed).toHaveBeenCalledExactlyOnceWith([reader], 'tool-execution', 'did-tool-execution',
+      expect.objectContaining({ sessionId: 'task', payload: { toolName: 'Read' } }));
+  } finally {
+    current.mockReturnValue(true);
+    taskEventIndex.replace([]);
     tap.dispose();
   }
 });

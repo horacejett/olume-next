@@ -545,3 +545,16 @@ export function readProviderBillingCode(status: number | undefined, body: string
   const code = readProviderAccountLimitCode(status, body);
   return code === 'rate_limit_exceeded' ? undefined : code;
 }
+
+export function redactSensitiveTextDeep(input: unknown): unknown {
+  if (typeof input === 'string') return redactSensitiveText(input);
+  if (Array.isArray(input)) return input.map((item) => redactSensitiveTextDeep(item));
+  if (input && typeof input === 'object') {
+    const output: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+      output[key] = redactSensitiveTextDeep(value);
+    }
+    return output;
+  }
+  return input;
+}

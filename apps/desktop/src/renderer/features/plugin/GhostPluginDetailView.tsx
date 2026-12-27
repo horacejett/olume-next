@@ -53,6 +53,7 @@ import { cn } from '@/lib/utils';
 import {
   ghostDeclaresHiddenTasks,
   ghostTaskEventApproved,
+  GHOST_APPROVABLE_EVENT_TOPICS,
   ghostTrustLabelKey,
   isUserInstallReservedGhostId,
   type GhostPermissionItem,
@@ -523,17 +524,19 @@ export function GhostPluginDetailView({
           </Button>
         ) : null}
 
-        {!remote && enabled && ghost?.approval?.state === 'approved' && ghost.manifest.subscribe?.topics?.includes('task-state') &&
-          !ghostTaskEventApproved(ghost, 'task-state') ? (
-          <Button variant="secondary" size="sm" className="mt-4" disabled={taskApprovalPending} onClick={async () => {
-            setTaskApprovalPending(true);
-            try { await window.electronAPI.ghosts.requestTaskApproval(detail.id, 'event:task-state'); }
-            catch { toast.error(t('settings.ghosts.errors.generic')); }
-            finally { setTaskApprovalPending(false); }
-          }}>
-            {t('settings.ghosts.perm.subscribeTaskStateRequest')}
-          </Button>
-        ) : null}
+        {!remote && enabled && ghost?.approval?.state === 'approved' && GHOST_APPROVABLE_EVENT_TOPICS.map(topic =>
+          ghost.manifest.subscribe?.topics?.includes(topic) && !ghostTaskEventApproved(ghost, topic) ? (
+            <Button key={topic} variant="secondary" size="sm" className="mt-4" disabled={taskApprovalPending} onClick={async () => {
+              setTaskApprovalPending(true);
+              try { await window.electronAPI.ghosts.requestTaskApproval(detail.id, `event:${topic}`); }
+              catch { toast.error(t('settings.ghosts.errors.generic')); }
+              finally { setTaskApprovalPending(false); }
+            }}>
+              {topic === 'message' ? t('settings.ghosts.perm.subscribeMessageRequest')
+                : topic === 'tool-execution' ? t('settings.ghosts.perm.subscribeToolExecutionRequest')
+                  : t('settings.ghosts.perm.subscribeTaskStateRequest')}
+            </Button>
+          ) : null)}
 
         {!remote ? <GhostLibrarySection ghostId={detail.id} enabled={ghost?.manifest.library === true} /> : null}
 

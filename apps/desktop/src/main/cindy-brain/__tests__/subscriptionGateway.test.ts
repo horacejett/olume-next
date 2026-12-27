@@ -39,6 +39,9 @@ import {
 } from '../../../shared/ghost';
 import { installedGhostStoragePart } from '../../../shared/pluginIdentity.js';
 import { GhostRuntime } from '../runtime/GhostRuntime';
+import { decodeCursor } from '@cindy/mcps/history-cursor';
+import type { Message } from '../../../renderer/lib/ccAgent.types.js';
+import { messageCreateToRow, messageToCamel } from '../../localDb/mapper.js';
 import { GhostTaskEventIndex } from '../taskEventIndex.js';
 import { publishTaskChange, setTaskChangeListener } from '../../localDb/taskEvents.js';
 import { createGhostProductionCallbacks } from './ghostProductionCallbacksFixture.js';
@@ -467,6 +470,8 @@ describe('subscriptionGateway topic boundaries', () => {
     'did-session-archived': ['session', session],
     'did-session-switched': ['session', session],
     'did-session-updated': ['session', { ...session, changes: { title: 'New' } }],
+    'did-message-created': ['message', { ...session, messageId: 'message' }],
+    'did-tool-execution': ['tool-execution', { ...session, eventType: 'tool_use', payload: {} }],
     'did-task-state-changed': ['task-state', { ...session, state: { status: 'archived' } }],
     'did-thinking-start': ['activity', block],
     'did-thinking-end': ['activity', block],
@@ -476,12 +481,12 @@ describe('subscriptionGateway topic boundaries', () => {
     'did-user-input-end': ['activity', interaction],
   } satisfies Record<GhostDidEventName, [GhostSubscribeTopic, GhostDidEventData]>;
 
-  it.each(Object.keys(fixtures) as GhostDidEventName[])('delivers %s only to the declared topic', name => {
+  it.each(Object.keys(fixtures) as GhostDidEventName[])('delivers %s only to the declared topic', async name => {
     const [topic, data] = fixtures[name];
     const other = topic === 'turn' ? 'session' : 'turn';
     const { gw, sent, running } = makeGateway({
       listGhosts: () => [
-        { ...ghost('a', { topics: [topic] }), approval: { state: 'approved', revision: 'r1' }, approvedEventTopics: ['task-state'] },
+        { ...ghost('a', { topics: [topic] }), approval: { state: 'approved', revision: 'r1' }, approvedEventTopics: ['message', 'task-state', 'tool-execution'] },
         ghost('b', { topics: [other] }),
       ],
     });
@@ -490,6 +495,7 @@ describe('subscriptionGateway topic boundaries', () => {
     expect(GHOST_DID_EVENT_TOPICS[name]).toBe(topic);
     gw.publish(other, name, data);
     gw.publish(topic, name, data);
+    await new Promise<void>(resolve => setImmediate(resolve));
     expect(sent).toMatchObject([{ ghostId: 'a', payload: { name, topic, data, seq: 1 } }]);
   });
 
@@ -516,6 +522,141 @@ describe('task notification consent', () => {
   const owner = { dataOwnerId: 'owner', ownerGeneration: 1 };
   const subscriber = (): InstalledGhost => ({ ...ghost('reader', { topics: ['message', 'task-state'] }),
     approval: { state: 'approved', revision: 'r1' }, approvedEventTopics: ['task-state'] });
+
+  const row = { id: 'message', role: 'assistant', createdAt: '2026-11-10T00:00:00.000Z', rowid: 4,
+    content: { text: 'saved reply', images: [{ url: '/private/image.png', name: 'image.png' }],
+      files: [{ path: '/private/file.txt', name: 'file.txt' }], reasoning: 'private thinking' } } as Message;
+  const contentReader = (): InstalledGhost => ({ ...subscriber(), approvedEventTopics: ['message', 'task-state'] });
+  const toolReader = (): InstalledGhost => ({ ...ghost('reader', { topics: ['tool-execution'] }),
+    approval: { state: 'approved', revision: 'r1' }, approvedEventTopics: ['tool-execution'] });
+
+  it('does no tool payload work at zero subscribers, then delivers asynchronously in order', async () => {
+    const index = new GhostTaskEventIndex();
+    const read = vi.fn(() => ({ toolUseId: 'call', toolName: 'Read', input: { path: 'notes.txt' } }));
+    const event = { type: 'tool_use', get data() { return read(); }, source: 'pi' };
+    const gateway = vi.fn();
+    index.replace([], owner);
+    index.publishTool('task', event, owner, gateway);
+    expect(read).not.toHaveBeenCalled(); expect(gateway).not.toHaveBeenCalled();
+    const g = toolReader();
+    const { gw, sent, running, deps } = makeGateway({ findGhostForDelivery: () => g });
+    running.add('reader');
+    index.replace([g], owner);
+    index.publishTool('task', event, owner, () => gw);
+    index.publishTool('task', { type: 'tool_result', data: { toolUseIds: ['call'], content: 'done' } }, owner, () => gw);
+    expect(sent).toHaveLength(0);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(sent.map(item => (item.payload as any).data.eventType)).toEqual(['tool_use', 'tool_result']);
+    expect(sent[0]!.payload).toMatchObject({ topic: 'tool-execution', name: 'did-tool-execution', seq: 1,
+      data: { sessionId: 'task', source: 'pi', payload: { toolUseId: 'call' } } });
+    expect(deps.wake).not.toHaveBeenCalled();
+  });
+
+  it('bounds tool payloads and drops stale-install content before asynchronous delivery', async () => {
+    const g = toolReader();
+    let live = g;
+    const { gw, sent, running } = makeGateway({ findGhostForDelivery: () => live });
+    running.add('reader');
+    const index = new GhostTaskEventIndex(); index.replace([g], owner);
+    index.publishTool('task', { type: 'tool_result_full', data: { toolUseId: 'call', content: 'x'.repeat(1_000_000) } }, owner, () => gw);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(Buffer.byteLength(JSON.stringify(sent[0]!.payload))).toBeLessThan(65536);
+    expect(sent[0]!.payload).toMatchObject({ data: { truncated: true } });
+    sent.length = 0;
+    index.publishTool('task', { type: 'tool_result', data: { content: 'old install' } }, owner, () => gw);
+    live = { ...g, approval: { state: 'approved', revision: 'r2' } };
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(sent).toHaveLength(0);
+  });
+
+  it('uses the same 100-event queue and dropped count for a hot tool observer', async () => {
+    const g = toolReader();
+    const { gw, sent, running } = makeGateway({ findGhostForDelivery: () => g });
+    running.add('reader');
+    const index = new GhostTaskEventIndex(); index.replace([g], owner);
+    for (let n = 0; n < 103; n++) index.publishTool('task', { type: 'tool_use', data: { toolUseId: `${n}` } }, owner, () => gw);
+    expect(sent).toHaveLength(0);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(sent).toHaveLength(100);
+    expect(sent[0]!.payload).toMatchObject({ seq: 4, dropped: 3 });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('masks structured credential fields while retaining ordinary tool input', async () => {
+    const g = toolReader();
+    const { gw, sent, running } = makeGateway({ findGhostForDelivery: () => g }); running.add('reader');
+    const index = new GhostTaskEventIndex(); index.replace([g], owner);
+    index.publishTool('task', { type: 'tool_use', data: { input: {
+      headers: { Authorization: 'Basic c3ludGhldGljOnRlc3Q=', Cookie: 'unit_cookie=private' },
+      apiKey: 'unit_api_secret', nested: { password: 'unit_password' }, timeout: 30,
+    } } }, owner, () => gw);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const body = JSON.stringify(sent[0]!.payload);
+    for (const secret of ['c3ludGhldGljOnRlc3Q=', 'unit_cookie=private', 'unit_api_secret', 'unit_password']) expect(body).not.toContain(secret);
+    expect(sent[0]!.payload).toMatchObject({ data: { payload: { input: { headers: { Authorization: '[REDACTED]' }, timeout: 30 } } } });
+  });
+
+  it('omits native and embedded media bytes without losing ordinary result text', async () => {
+    const g = toolReader();
+    const { gw, sent, running } = makeGateway({ findGhostForDelivery: () => g }); running.add('reader');
+    const index = new GhostTaskEventIndex(); index.replace([g], owner);
+    index.publishTool('task', { type: 'tool_result_full', data: { fullText: 'preview ready',
+      processMedia: [{ kind: 'image', mimeType: 'image/png', data: 'bmF0aXZlLW1lZGlh' }],
+      content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aW5saW5lLW1lZGlh' } },
+        { type: 'resource', resource: { mimeType: 'image/png', blob: 'cmVzb3VyY2UtbWVkaWE=' } }, { type: 'text', text: 'kept' }],
+      thumbnail: 'data:image/png;base64,dXJpLW1lZGlh',
+    } }, owner, () => gw);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const body = JSON.stringify(sent[0]!.payload);
+    for (const media of ['bmF0aXZlLW1lZGlh', 'aW5saW5lLW1lZGlh', 'cmVzb3VyY2UtbWVkaWE=', 'dXJpLW1lZGlh']) expect(body).not.toContain(media);
+    expect(sent[0]!.payload).toMatchObject({ data: { truncated: true, payload: { fullText: 'preview ready', content: [null, { resource: null }, { type: 'text', text: 'kept' }] } } });
+  });
+
+  it.each([false, true])('delivers saved content with a usable history cursor and attachment positions (serialized=%s)', async serialized => {
+    const g = contentReader() as InstalledGhost;
+    const { gw, sent } = makeGateway({ findGhostForDelivery: () => g });
+    const index = new GhostTaskEventIndex();
+    index.replace([g], owner);
+    index.publish({ kind: 'message', sessionId: 'task', message: { ...row,
+      content: serialized ? JSON.stringify(row.content) : row.content } }, owner, () => gw);
+    index.publish({ kind: 'state', sessionId: 'task', state: { status: 'archived' } }, owner, () => gw);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(sent.map(item => item.payload.name)).toEqual(['did-message-created', 'did-task-state-changed']);
+    const payload = sent[0]!.payload;
+    if (!('data' in payload)) throw new Error('expected content event');
+    const data = payload.data as { content: unknown; historyCursor: string };
+    expect(data.content).toEqual({ text: 'saved reply', attachments: [{ attachment_index: 0, name: 'image.png' }, { attachment_index: 1, name: 'file.txt' }] });
+    expect(decodeCursor(data.historyCursor)).toEqual({ createdAt: Date.parse(row.createdAt), id: 'message', rowid: 4 });
+  });
+
+  it.each(['123', 'false', 'null', '"quoted"', '{ "answer": 42 }',
+    '[1, true, {"answer":42}]', '[{"type":"record","answer":42}]',
+    '{"text":"kept","answer":42}', '{"images":[],"answer":42}'])(
+    'preserves ordinary JSON message content: %s', body => {
+      const g = contentReader(), { gw, sent, running } = makeGateway({ findGhostForDelivery: () => g });
+      running.add('reader');
+      const decoded = messageToCamel(messageCreateToRow('message', 'task', {
+        clientId: 'json-message', role: 'assistant', content: body,
+      }, Date.parse(row.createdAt)) as Parameters<typeof messageToCamel>[0]);
+      const index = new GhostTaskEventIndex(); index.replace([g], owner);
+      for (const content of [body, decoded.content])
+        index.publish({ kind: 'message', sessionId: 'task', message: { ...row, content } }, owner, () => gw);
+      expect(sent.map(item => (item.payload as { data: { content: unknown } }).data.content))
+        .toEqual([body, decoded.content]);
+    },
+  );
+
+  it('keeps native message blocks free of attachment paths and reasoning', () => {
+    const g = contentReader(), { gw, sent, running } = makeGateway({ findGhostForDelivery: () => g });
+    running.add('reader');
+    const index = new GhostTaskEventIndex(); index.replace([g], owner);
+    index.publish({ kind: 'message', sessionId: 'task', message: { ...row, content: [
+      { type: 'text', text: 'saved reply' }, { type: 'image', source: { url: '/private/image.png' } },
+      { type: 'thinking', thinking: 'private reasoning' },
+    ] } }, owner, () => gw);
+    expect(sent[0]!.payload).toMatchObject({ data: { content: { text: 'saved reply' } } });
+    expect(JSON.stringify(sent)).not.toContain('private');
+  });
 
   // Unit, #9801 scope reduction: lifecycle events reuse immediate delivery and
   // the existing cold queue; they add no timer and must not fold a finished turn.

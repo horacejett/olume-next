@@ -91,6 +91,20 @@ it.each(['did-session-archived', 'did-session-updated', 'did-approval-start', 'd
 it.each([
   { name: 'did-message-created', data: { role: 'user', content: 'example' } },
   { name: 'did-tool-execution', data: { eventType: 'start', payload: {} } },
+] as const)('simulates $name only for the exact permission', async event => {
+  const topic = event.name === 'did-message-created' ? 'message' : 'tool-execution';
+  const ghost: InstalledGhost = {
+    ...approved, manifest: { ...approved.manifest, subscribe: { topics: [topic, 'task-state'] } },
+  };
+  const simulate = (install: InstalledGhost) => simulateForgePlugin({ instanceId, scenario: { kind: 'event', ...event } }, {
+    isCurrent: () => true, readInstall: () => install,
+  });
+  await expect(simulate(ghost)).resolves.toMatchObject({ ok: true, wouldDeliver: false });
+  await expect(simulate({ ...ghost, approvedEventTopics: ['task-state'] })).resolves.toMatchObject({ ok: true, wouldDeliver: false });
+  await expect(simulate({ ...ghost, approvedEventTopics: [topic] })).resolves.toMatchObject({ ok: true, wouldDeliver: true });
+});
+
+it.each([
   { name: 'did-native-recovery', data: { engine: 'pi', nativeEvent: 'retry', metadata: {} } },
 ] as const)('rejects $name even for previously approved manifests with dormant declarations', async event => {
   const ghost: InstalledGhost = {

@@ -47,7 +47,8 @@ vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => translation,
 }));
-vi.mock('@/components/ui/confirm-dialog-provider', () => ({
+vi.mock('@/components/ui/confirm-dialog-provider', async importOriginal => ({
+  ...await importOriginal<typeof import('@/components/ui/confirm-dialog-provider')>(),
   useConfirmDialog: () => ({ confirm: vi.fn() }),
 }));
 

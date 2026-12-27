@@ -7834,6 +7834,8 @@
         "subscribeNativeRecoveryDetail": "接收重试、上下文压缩与任务停止的引擎状态。",
         "subscribeComposerState": "输入框快照",
         "subscribeComposerStateDetail": "接收当前本机任务的未发送草稿、附件信息、待生效运行设置和上下文用量。",
+        "subscribeMessageRequest": "授权接收消息内容",
+        "subscribeToolExecutionRequest": "授权接收工具执行信息",
         "subscribeTaskStateRequest": "授权接收任务状态",
         "subscribeTaskState": "任务状态事件",
         "subscribeTaskStateDetail": "接收任务的运行、等待、完成、归档、恢复和删除等状态变化。通知不含消息正文、工具参数或附件。",
