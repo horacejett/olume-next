@@ -6,6 +6,7 @@ const fixture = vi.hoisted(() => ({
   calls: [] as any[],
   owner: 'a:1',
   lockOnExit: false,
+  loadIce: vi.fn(async (_peerDeviceId?: string) => ({ kind: 'stun' as const })),
   debug: vi.fn(),
 }));
 vi.mock('electron', () => ({
@@ -53,7 +54,9 @@ vi.mock('../../device-link/index', () => ({
     return { ok: true, result: { lease: 'lease-' + args[0] } };
   }),
 }));
-vi.mock('../../remote-desktop/iceConfig', () => ({ loadDesktopIceServers: async () => [] }));
+vi.mock('../../remote-desktop/iceConfig', () => ({
+  loadDesktopVideoIceConfig: (peerDeviceId?: string) => fixture.loadIce(peerDeviceId),
+}));
 vi.mock('../../security/trustedAppRenderer', () => ({
   assertTrustedAppRendererEvent: () => {},
   isTrustedTopLevelCindyRendererEvent: (event: any) => event.senderFrame === event.sender.mainFrame,
@@ -123,6 +126,7 @@ afterEach(() => {
   fixture.owner = 'a:1';
   fixture.lockOnExit = false;
   fixture.debug.mockClear();
+  fixture.loadIce.mockClear();
   vi.restoreAllMocks();
 });
 const event = (win: any) => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
@@ -1139,4 +1143,47 @@ it('aborts display transfer and rolls back ownership when source switch or close
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('registers direct media attempts via REMOTE_VIEWER.ICE without loading TURN config', async () => {
+  const sender: any = { id: 100 };
+  manager = new RemoteDesktopViewerWindows((value) => value === sender);
+  manager.register();
+  manager.open(sender, { deviceId: 'a', name: 'Studio' });
+  const win = fixture.windows[0];
+  call(REMOTE_VIEWER.READY, win);
+  call(REMOTE_VIEWER.PRESENTED, win);
+  const { generation } = call(REMOTE_VIEWER.STATE, win);
+  await call(REMOTE_VIEWER.REQUEST, win, generation, { op: 'start', displayId: 'screen' });
+
+  await expect(call(REMOTE_VIEWER.ICE, win, generation, '1', 'yes')).rejects.toThrow(
+    'Invalid direct flag',
+  );
+  await expect(call(REMOTE_VIEWER.ICE, win, generation, '1')).resolves.toEqual({ kind: 'stun' });
+  expect(fixture.loadIce).toHaveBeenCalledExactlyOnceWith('a');
+
+  fixture.loadIce.mockClear();
+  await expect(call(REMOTE_VIEWER.ICE, win, generation, '2', true)).resolves.toEqual({
+    kind: 'stun',
+  });
+  expect(fixture.loadIce).not.toHaveBeenCalled();
+
+  await expect(
+    call(
+      REMOTE_VIEWER.REQUEST,
+      win,
+      generation,
+      { op: 'offer', lease: 'lease-a', sdp: 'old' },
+      '1',
+    ),
+  ).rejects.toThrow('DESKTOP_VIDEO_STOPPED');
+  await expect(
+    call(
+      REMOTE_VIEWER.REQUEST,
+      win,
+      generation,
+      { op: 'offer', lease: 'lease-a', sdp: 'direct-offer', iceRoute: 'direct' },
+      '2',
+    ),
+  ).resolves.toBeDefined();
 });

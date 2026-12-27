@@ -220,10 +220,12 @@ export class RemoteViewerConnection {
     )
       throw new Error('DESKTOP_STOPPED');
   }
-  beginMedia(generation: number, attempt: unknown): void {
+  beginMedia(generation: number, attempt: unknown): string {
     this.check(generation);
-    if (!this.lease || !isDesktopAttemptId(attempt)) throw new Error('DESKTOP_VIDEO_STOPPED');
+    const target = this.target;
+    if (!target || !this.lease || !isDesktopAttemptId(attempt)) throw new Error('DESKTOP_VIDEO_STOPPED');
     this.mediaAttempt = attempt;
+    return target.deviceId;
   }
   checkMedia(generation: number, attempt: unknown): void {
     this.check(generation);

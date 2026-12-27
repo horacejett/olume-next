@@ -443,8 +443,10 @@ describe('remote desktop authority and lifecycle', () => {
     const stopAndRestore = vi.fn(() => pending);
     const dismiss = vi.fn();
     const clear = vi.fn();
+    const flushPending = vi.fn();
     const clipboardStop = vi.fn();
     new Function(
+      'flushPendingCaptureDestroys',
       'stopLinuxClipboardWriter',
       'onQuit',
       'clearInterval',
@@ -452,9 +454,10 @@ describe('remote desktop authority and lifecycle', () => {
       'permissions',
       'remoteDesktop',
       registration,
-    )(clipboardStop, register, clear, 1, { dismiss }, { stop, stopAndRestore });
+    )(flushPending, clipboardStop, register, clear, 1, { dismiss }, { stop, stopAndRestore });
     expect(register).toHaveBeenCalledWith('remote-desktop-restore', expect.any(Function), 'async');
     register.mock.calls.find(([name]) => name === 'remote-desktop-stop')![1]();
+    expect(flushPending).toHaveBeenCalledOnce();
     expect(stop).toHaveBeenCalledOnce();
     expect(register.mock.calls.find(([name]) => name === 'remote-desktop-restore')![1]()).toBe(
       pending,

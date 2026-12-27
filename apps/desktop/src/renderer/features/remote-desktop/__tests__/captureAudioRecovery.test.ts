@@ -2029,3 +2029,24 @@ it('switches display video on the current peer and preserves its audio sender', 
   expect(peer.close).not.toHaveBeenCalled();
   expect(h.reply).toHaveBeenLastCalledWith('swap', true);
 });
+
+it('acknowledges ICE retirement only for the peer that owns the current display attempt', async () => {
+  const h = setup();
+  h.offer(false, false);
+  await flush();
+  const peer = h.peers[0];
+  const retire = {
+    id: 'ice-close', op: 'ice', lease: 'lease', attemptId: 'attempt',
+    retire: true, after: 0, candidates: [],
+  };
+  for (const stale of [{ attemptId: 'old' }, { lease: 'other' }]) {
+    h.command({ ...retire, ...stale });
+    expect(h.reply).toHaveBeenLastCalledWith('ice-close', { error: 'DESKTOP_VIDEO_STOPPED' });
+    expect(peer.close).not.toHaveBeenCalled();
+  }
+  h.command(retire);
+  expect(peer.close).toHaveBeenCalledOnce();
+  expect(h.reply).toHaveBeenLastCalledWith('ice-close', {
+    attemptId: 'attempt', complete: true, candidates: [], next: 0,
+  });
+});

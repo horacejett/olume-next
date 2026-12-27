@@ -85,7 +85,7 @@ async function fixture(
     onActive: () => () => {},
     onLocale: () => () => {},
     onCloseRequested: () => () => {},
-    ice: async () => [],
+    ice: async () => ({ kind: 'stun' as const }),
     clipboard,
     close: async () => {},
     fullscreen: async () => {},

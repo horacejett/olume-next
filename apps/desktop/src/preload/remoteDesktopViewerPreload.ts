@@ -80,7 +80,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     state: () => ipcRenderer.invoke(REMOTE_VIEWER.STATE),
     request: (generation, request, attempt) =>
       ipcRenderer.invoke(REMOTE_VIEWER.REQUEST, generation, request, attempt),
-    ice: (generation, attempt) => ipcRenderer.invoke(REMOTE_VIEWER.ICE, generation, attempt),
+    ice: (generation, attempt, direct) =>
+      ipcRenderer.invoke(REMOTE_VIEWER.ICE, generation, attempt, direct),
     files: (generation, action) => ipcRenderer.invoke(REMOTE_VIEWER.CLIPBOARD, generation, {
       kind: 'files',
       value: typeof action === 'string' ? action : {

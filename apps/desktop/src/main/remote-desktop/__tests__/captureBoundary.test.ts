@@ -1,3 +1,4 @@
+import { deviceLinkApiFetch } from '../../device-link/deviceLinkApi.js';
 import type { RemoteDesktopDisplay } from '@cindy/device-link';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -52,6 +53,9 @@ const h = vi.hoisted(() => ({
   idleState: 'active',
   getSources: vi.fn((): Promise<any[]> => h.source ?? Promise.resolve([{ id: 'screen:1', display_id: '1' }])),
   owner: null as any,
+  gracefulClose: false,
+  retiring: new Set<any>(),
+  leaseCheck: null as null | (() => void),
   dispose: vi.fn(),
   stop: vi.fn(),
   stopAndRestore: vi.fn(async () => {}),
@@ -160,7 +164,12 @@ vi.mock('../hyprlandCapture', () => ({
 vi.mock('../../lifecycle', () => ({
   onQuit: (name: string, fn: () => unknown, phase = 'sync') => h.quit.set(name, { fn, phase }),
 }));
-vi.mock('../iceConfig', () => ({ loadDesktopIceServers: h.iceConfig }));
+vi.mock('../../device-link/deviceLinkApi.js', () => ({
+  deviceLinkApiFetch: vi.fn(async (_path: string) => ({
+    iceServers: await h.iceConfig(),
+    expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+  })),
+}));
 vi.mock('../viewerDisplay', () => ({
   viewerDisplaySupported: vi.fn(async () => false),
   viewerDisplayDeps: { createViewerDisplay: vi.fn() },
@@ -198,6 +207,9 @@ vi.mock('../captureWindow', () => ({
       if (!this.ownWin || e.sender !== this.ownWin || e.senderFrame !== this.ownWin.mainFrame)
         throw new Error('PERMISSION_DENIED');
     }
+    retiringSender(e: any) {
+      return h.retiring.has(e.sender) && e.senderFrame === e.sender.mainFrame && !e.sender.dead;
+    }
     registered(e: any) {
       this.assertSender(e);
       this.ownWin.ready();
@@ -227,11 +239,20 @@ vi.mock('../captureWindow', () => ({
         win.cancel = () => reject(new Error('DESKTOP_VIDEO_STOPPED'));
       });
     }
-    dispose() {
-      h.dispose();
+    dispose(beforeDestroy?: (contents: any, destroy: () => void) => void) {
+      h.dispose(beforeDestroy);
       const owner = this.ownWin;
       this.ownWin = null;
       if (h.owner === owner) h.owner = null;
+      if (owner && beforeDestroy && h.gracefulClose) {
+        h.retiring.add(owner);
+        owner.cancel();
+        beforeDestroy(owner, () => {
+          h.retiring.delete(owner);
+          owner.dead = true;
+        });
+        return;
+      }
       if (owner) {
         owner.dead = true;
         owner.cancel();
@@ -253,6 +274,7 @@ vi.mock('../controller', () => ({
     changingDisplay = false;
     displayGeometryMatches = h.geometryMatches;
     hasLease(value: string) {
+      h.leaseCheck?.();
       return h.activeLeases.size > 0 ? h.activeLeases.has(value) : value === h.lease;
     }
     handoffWindow(value: string) {
@@ -382,6 +404,9 @@ beforeEach(() => {
   h.hyprland = false;
   h.linuxInput = false;
   h.linuxAudio = false;
+  h.gracefulClose = false;
+  h.retiring.clear();
+  h.leaseCheck = null;
   h.x11 = h.x11Capture = h.gnome = h.gnomeCapture = false;
   h.x11Clipboard = h.gnomeClipboard = false;
   h.stopGnomeClipboard.mockReset();
@@ -836,7 +861,7 @@ it.each(['darwin', 'win32'])(
         'attempt',
       );
       h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
-      await flush();
+      await waitForHostOffer();
       const command = h.owner.send.mock.calls[0][1];
       expect(command.cursorOverlay).toBe(overlay);
       expect(command.nativeCapture).toBe(true);
@@ -1310,7 +1335,7 @@ it('does not advertise or select Windows overlays without a ready native service
     'attempt',
   );
   h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
-  await flush();
+  await waitForHostOffer();
   const command = h.owner.send.mock.calls[0][1];
   expect(command.cursorOverlay).toBe(false);
   expect(command.nativeCapture).toBe(false);
@@ -1640,7 +1665,7 @@ it('advertises liveDisplaySwitch on X11 native capture and falls back when targe
       'x11-switch',
     );
     h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
-    await flush();
+    await waitForHostOffer();
     const offerCommand = h.owner.send.mock.calls.at(-1)[1];
     expect(offerCommand).toMatchObject({ op: 'offer', nativeCapture: true, cursorOverlay: true });
     h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), offerCommand.id, 'answer');
@@ -1923,7 +1948,7 @@ it.each([true, false])(
       'attempt',
     );
     h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
-    await flush();
+    await waitForHostOffer();
     const owner = h.owner;
     const grant = owner.session.setDisplayMediaRequestHandler.mock.calls[0][0];
     const callback = vi.fn();
@@ -1969,7 +1994,7 @@ it('revokes audio recovery with the lease and never grants it to an audio-off re
     'attempt',
   );
   h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
-  await flush();
+  await waitForHostOffer();
   const oldOwner = h.owner;
   const oldGrant = oldOwner.session.setDisplayMediaRequestHandler.mock.calls[0][0];
   h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), oldOwner.send.mock.calls[0][1].id, 'answer');
@@ -2681,4 +2706,386 @@ it('binds simultaneous display grants to their own capture frame in a shared ses
   expect(first.dead).toBe(true);
   expect(second.dead).toBe(false);
   expect(() => h.handlers.get(DESKTOP_LOCAL.VIEW_HEARTBEAT)(event(second), 'lease-2')).not.toThrow();
+});
+
+it('releases only the retiring desktop capture when its ICE retirement times out', async () => {
+  vi.stubGlobal('process', { ...process, platform: 'linux' });
+  h.gracefulClose = true;
+  const pending = offer();
+  const old = h.owner;
+  h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+  await waitForHostOffer();
+  h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), old.send.mock.calls[0][1].id, 'answer');
+  await pending;
+  h.nativeStop.mockClear();
+  const closing = h.deps.ice({
+    op: 'ice',
+    lease: h.lease,
+    attemptId: 'attempt',
+    retire: true,
+    after: 0,
+    candidates: [],
+  });
+  const rejected = expect(closing).rejects.toThrow('DESKTOP_VIDEO_TIMEOUT');
+  await vi.advanceTimersByTimeAsync(4000);
+  await rejected;
+  expect(h.nativeStop).toHaveBeenCalledOnce();
+  expect(h.stop).not.toHaveBeenCalled();
+  expect(h.owner).toBeNull();
+  expect(old.dead).toBe(false);
+  const next = offer();
+  h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+  await waitForHostOffer();
+  h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), h.owner.send.mock.calls[0][1].id, 'new-answer');
+  await expect(next).resolves.toBe('new-answer');
+  await vi.advanceTimersByTimeAsync(250);
+  expect(old.dead).toBe(true);
+  expect(h.owner.dead).toBe(false);
+});
+
+it('gives an active host peer a bounded stop grace period before destroying the capture window and flushes on quit', async () => {
+  h.dispose.mockClear();
+  const failedOffer = h.deps.offer(
+    { lease: 'lease', display: { id: '1', width: 1920, height: 1080, scaleFactor: 1 } },
+    'sdp',
+  );
+  h.lease = 'revoked';
+  h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+  await expect(failedOffer).rejects.toThrow('DESKTOP_LEASE_EXPIRED');
+  expect(h.dispose.mock.calls.at(-1)?.[0]).toBeUndefined();
+  h.lease = 'lease';
+
+  const pendingOffer = h.deps.offer(
+    { lease: 'lease', display: { id: '1', width: 1920, height: 1080, scaleFactor: 1 } },
+    'sdp',
+    undefined,
+    false,
+    'attempt-turn-close',
+  );
+  h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+  await flush();
+  const offerCommand = h.owner.send.mock.calls.find(
+    ([, msg]: [unknown, DesktopHostCommand]) => msg.op === 'offer',
+  )![1];
+  h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), offerCommand.id, 'answer');
+  await expect(pendingOffer).resolves.toBe('answer');
+
+  h.dispose.mockClear();
+  h.deps.stopVideo();
+  const beforeDestroy = h.dispose.mock.calls.at(-1)?.[0] as
+    | ((contents: unknown, destroy: () => void) => void)
+    | undefined;
+  expect(typeof beforeDestroy).toBe('function');
+
+  const makeContents = (sendImpl?: () => void) => {
+    const listeners = new Map<string, Set<() => void>>();
+    return {
+      destroyed: false,
+      isDestroyed() {
+        return this.destroyed;
+      },
+      send: vi.fn(sendImpl),
+      once(name: string, fn: () => void) {
+        let set = listeners.get(name);
+        if (!set) listeners.set(name, (set = new Set()));
+        set.add(fn);
+      },
+      removeListener(name: string, fn: () => void) {
+        listeners.get(name)?.delete(fn);
+      },
+      emit(name: string) {
+        for (const fn of Array.from(listeners.get(name) ?? [])) {
+          listeners.get(name)?.delete(fn);
+          fn();
+        }
+      },
+    };
+  };
+
+  const liveContents = makeContents();
+  const destroyTimed = vi.fn();
+  beforeDestroy!(liveContents, destroyTimed);
+  expect(liveContents.send).toHaveBeenCalledWith(
+    DESKTOP_LOCAL.COMMAND,
+    expect.objectContaining({ op: 'stop' }),
+  );
+  vi.advanceTimersByTime(249);
+  expect(destroyTimed).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(destroyTimed).toHaveBeenCalledTimes(1);
+
+  const earlyContents = makeContents();
+  const destroyEarly = vi.fn();
+  beforeDestroy!(earlyContents, destroyEarly);
+  earlyContents.destroyed = true;
+  earlyContents.emit('destroyed');
+  expect(destroyEarly).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(500);
+  expect(destroyEarly).toHaveBeenCalledTimes(1);
+
+  const failingContents = makeContents(() => {
+    throw new Error('ipc-closed');
+  });
+  const destroyFailed = vi.fn();
+  beforeDestroy!(failingContents, destroyFailed);
+  expect(destroyFailed).toHaveBeenCalledTimes(1);
+
+  const quitContents = makeContents();
+  const destroyQuit = vi.fn();
+  beforeDestroy!(quitContents, destroyQuit);
+  expect(destroyQuit).not.toHaveBeenCalled();
+  h.quit.get('remote-desktop-stop')!.fn();
+  expect(destroyQuit).toHaveBeenCalledTimes(1);
+});
+
+const connectHostPeer = async () => {
+  const pending = offer();
+  h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+  await flush();
+  h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), h.owner.send.mock.calls[0][1].id, 'answer');
+  await pending;
+  return h.owner;
+};
+
+it('drops trailing input only from the retiring main frame for its own lease', async () => {
+  h.gracefulClose = true;
+  const old = await connectHostPeer();
+  const retiring = event(old);
+  const input = h.handlers.get(DESKTOP_LOCAL.INPUT);
+  const events = [{ kind: 'move', x: 0.2, y: 0.5 }];
+  h.deps.stopVideo();
+  expect(input(retiring, 'lease', 1, events, true)).toBeUndefined();
+  expect(input(retiring, 'lease', 2, [{ kind: 'release' }])).toBeUndefined();
+  expect(() => input(retiring, 'other', 3, events)).toThrow('PERMISSION_DENIED');
+  expect(() => input({ ...retiring, senderFrame: {} }, 'lease', 4, events)).toThrow('PERMISSION_DENIED');
+  expect(() => input(event({ mainFrame: {} }), 'lease', 5, events)).toThrow('PERMISSION_DENIED');
+  expect(h.input).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(250);
+  expect(() => input(retiring, 'lease', 6, events)).toThrow('PERMISSION_DENIED');
+  expect(h.input).not.toHaveBeenCalled();
+});
+
+it('lets the stopping capture process drain in-flight reads during the close grace while privileged calls and other senders stay denied', async () => {
+  h.gracefulClose = true;
+  const old = await connectHostPeer();
+  const retiring = event(old);
+  await expect(h.handlers.get(DESKTOP_LOCAL.NATIVE_FRAME)(retiring, 'lease')).resolves.toBe('frame');
+  h.nativeFrame.mockClear();
+  h.viewHeartbeat.mockClear();
+
+  h.deps.stopVideo();
+  expect(old.send).toHaveBeenLastCalledWith(
+    DESKTOP_LOCAL.COMMAND,
+    expect.objectContaining({ op: 'stop' }),
+  );
+  expect(old.dead).toBe(false);
+  expect(h.owner).toBeNull();
+
+  await expect(h.handlers.get(DESKTOP_LOCAL.NATIVE_FRAME)(retiring, 'lease', true)).resolves.toBeNull();
+  await expect(h.handlers.get(DESKTOP_LOCAL.NATIVE_AUDIO)(retiring, 'lease')).resolves.toEqual(new Uint8Array(0));
+  expect(h.handlers.get(DESKTOP_LOCAL.VIEW_HEARTBEAT)(retiring, 'lease')).toBeUndefined();
+  expect(h.nativeFrame).not.toHaveBeenCalled();
+  expect(h.viewHeartbeat).not.toHaveBeenCalled();
+
+  for (const key of [
+    DESKTOP_LOCAL.REGISTER,
+    DESKTOP_LOCAL.REPLY,
+    DESKTOP_LOCAL.INPUT,
+    DESKTOP_LOCAL.CAPTURE_STOP,
+  ])
+    expect(() => h.handlers.get(key)(retiring, 'lease', 1, [])).toThrow('PERMISSION_DENIED');
+  await expect(
+    h.handlers.get(DESKTOP_LOCAL.CHANNEL_REQUEST)(retiring, 'lease', { op: 'control', lease: 'lease' }),
+  ).rejects.toThrow('PERMISSION_DENIED');
+  expect(h.stop).not.toHaveBeenCalled();
+  expect(h.input).not.toHaveBeenCalled();
+
+  for (const caller of [event({ mainFrame: {} }), { sender: old, senderFrame: {} }]) {
+    for (const key of [
+      DESKTOP_LOCAL.NATIVE_FRAME,
+      DESKTOP_LOCAL.NATIVE_AUDIO,
+    ])
+      await expect(h.handlers.get(key)(caller, 'lease', true)).rejects.toThrow('PERMISSION_DENIED');
+    for (const key of [DESKTOP_LOCAL.VIEW_HEARTBEAT])
+      expect(() => h.handlers.get(key)(caller, 'lease')).toThrow('PERMISSION_DENIED');
+  }
+
+  await vi.advanceTimersByTimeAsync(249);
+  expect(old.dead).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(old.dead).toBe(true);
+  for (const key of [
+    DESKTOP_LOCAL.NATIVE_FRAME,
+    DESKTOP_LOCAL.NATIVE_AUDIO,
+  ])
+    await expect(h.handlers.get(key)(retiring, 'lease', true)).rejects.toThrow('PERMISSION_DENIED');
+  for (const key of [DESKTOP_LOCAL.VIEW_HEARTBEAT])
+    expect(() => h.handlers.get(key)(retiring, 'lease')).toThrow('PERMISSION_DENIED');
+  expect(h.nativeFrame).not.toHaveBeenCalled();
+});
+
+it.each([DESKTOP_LOCAL.NATIVE_FRAME, DESKTOP_LOCAL.NATIVE_AUDIO])(
+  'answers a %s read whose own lease check ended the session with an empty result',
+  async (key) => {
+    h.gracefulClose = true;
+    const owner = await connectHostPeer();
+    h.nativeFrame.mockClear();
+    h.leaseCheck = () => {
+      h.leaseCheck = null;
+      h.lease = 'expired';
+      h.deps.stopVideo();
+    };
+    const result = await h.handlers.get(key)(event(owner), 'lease', true);
+    expect(result).toEqual(key === DESKTOP_LOCAL.NATIVE_FRAME ? null : new Uint8Array(0));
+    expect(h.nativeFrame).not.toHaveBeenCalled();
+    expect(h.owner).toBeNull();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(owner.dead).toBe(true);
+    await expect(h.handlers.get(key)(event(owner), 'expired', true)).rejects.toThrow('PERMISSION_DENIED');
+  },
+);
+
+it('answers a Linux audio read whose lock check outlived the stop with silence only while its process is still closing', async () => {
+  h.gracefulClose = true;
+  h.wayland = h.hyprland = h.linuxAudio = true;
+  const result = h.deps.offer({ lease: 'lease', display: { id: 'wayland-portal' } }, 'sdp', {
+    audio: true,
+  });
+  h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+  await flush();
+  const owner = h.owner;
+  const command = owner.send.mock.calls.at(-1)[1];
+  h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), command.id, 'answer');
+  await result;
+  const gates: Array<(value: boolean) => void> = [];
+  const gate = () =>
+    new Promise<boolean>((done) => {
+      gates.push(done);
+    });
+  h.unlocked.mockImplementationOnce(gate).mockImplementationOnce(gate);
+  const drained = h.handlers.get(DESKTOP_LOCAL.NATIVE_AUDIO)(event(owner), 'lease');
+  const late = h.handlers.get(DESKTOP_LOCAL.NATIVE_AUDIO)(event(owner), 'lease');
+  expect(gates).toHaveLength(2);
+  h.deps.stopVideo();
+  h.audioStop.mockClear();
+  gates[0](true);
+  await expect(drained).resolves.toEqual(new Uint8Array(0));
+  await vi.advanceTimersByTimeAsync(250);
+  expect(owner.dead).toBe(true);
+  gates[1](true);
+  await expect(late).rejects.toThrow('PERMISSION_DENIED');
+  expect(h.audioRead).not.toHaveBeenCalled();
+  expect(h.audioStop).not.toHaveBeenCalled();
+});
+
+it('hands the active capture window only the named group and retires its peer before acknowledging', async () => {
+  const iceServers = [0, 1, 2, 3].map((node) => ({
+    urls: [`turns:node${node}.example.test:5349?transport=tcp`],
+    username: 'temporary', credential: 'test-only',
+  }));
+  vi.mocked(deviceLinkApiFetch).mockResolvedValueOnce({
+    iceServers, expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    iceServerGroups: [{ region: 'east', indexes: [0, 1] }, { region: 'west', indexes: [2, 3] }],
+  });
+  const pending = h.deps.offer({ lease: h.lease, display: { id: '1' } }, 'sdp', undefined, false, 'attempt', {
+    peerDeviceId: 'phone+/=', region: 'west',
+  });
+  const owner = h.owner;
+  h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+  await flush();
+  const offer = owner.send.mock.lastCall[1];
+  expect(offer.iceServers).toEqual(iceServers.slice(2));
+  expect(deviceLinkApiFetch).toHaveBeenLastCalledWith('/api/device-link/ice-servers?peerDeviceId=phone%2B%2F%3D', expect.objectContaining({ cache: 'no-store' }));
+  h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), offer.id, 'answer');
+  await pending;
+  const retire = { op: 'ice', lease: h.lease, attemptId: 'attempt', retire: true, after: 0, candidates: [] };
+  await expect(h.deps.ice({ ...retire, attemptId: 'old' })).rejects.toThrow('DESKTOP_VIDEO_STOPPED');
+  const acknowledgement = { attemptId: 'attempt', candidates: [], next: 0, complete: true };
+  const wrongAck = h.deps.ice(retire);
+  h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), owner.send.mock.lastCall[1].id, { ...acknowledgement, attemptId: 'old' });
+  await expect(wrongAck).rejects.toThrow('DESKTOP_VIDEO_STOPPED');
+  expect(owner.dead).toBe(false);
+  const closing = h.deps.ice(retire);
+  const command = owner.send.mock.lastCall[1];
+  expect(command).toMatchObject(retire);
+  expect(owner.dead).toBe(false);
+  h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), command.id, acknowledgement);
+  await expect(closing).resolves.toEqual(acknowledgement);
+  expect(owner.dead).toBe(true);
+});
+
+it('forwards iceTransportPolicy to capture host and skips ICE API on explicit direct route', async () => {
+  const iceServers = [0, 1].map((node) => ({
+    urls: [`turns:node${node}.example.test:5349?transport=tcp`],
+    username: 'temporary',
+    credential: 'test-only',
+  }));
+  vi.mocked(deviceLinkApiFetch).mockResolvedValueOnce({
+    iceServers,
+    expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    iceServerGroups: [
+      { region: 'sg-accel', indexes: [0], iceTransportPolicy: 'relay' },
+      { region: 'hk-backup', indexes: [1] },
+    ],
+  });
+  const relayPending = h.deps.offer(
+    { lease: h.lease, display: { id: '1' } },
+    'sdp',
+    undefined,
+    false,
+    'attempt-relay',
+    { peerDeviceId: 'phone', region: 'sg-accel' },
+  );
+  const owner = h.owner;
+  h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+  await flush();
+  const relayCommand = owner.send.mock.lastCall[1];
+  expect(relayCommand.iceServers).toEqual([iceServers[0]]);
+  expect(relayCommand.iceTransportPolicy).toBe('relay');
+  h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), relayCommand.id, 'answer');
+  await relayPending;
+
+  vi.mocked(deviceLinkApiFetch).mockClear();
+  const directPending = h.deps.offer(
+    { lease: h.lease, display: { id: '1' } },
+    'sdp',
+    undefined,
+    false,
+    'attempt-direct',
+    { peerDeviceId: 'phone', route: 'direct' },
+  );
+  const directOwner = h.owner;
+  h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+  await flush();
+  const directCommand = directOwner.send.mock.lastCall[1];
+  expect(deviceLinkApiFetch).not.toHaveBeenCalled();
+  expect(directCommand.iceTransportPolicy).toBeUndefined();
+  expect(directCommand.iceServers.every((server: { credential?: string }) => !server.credential)).toBe(true);
+  h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), directCommand.id, 'answer');
+  await directPending;
+
+  vi.mocked(deviceLinkApiFetch).mockResolvedValueOnce({
+    iceServers,
+    expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    iceServerGroups: [
+      { region: 'sg-accel', indexes: [0], iceTransportPolicy: 'relay' },
+      { region: 'hk-backup', indexes: [1] },
+    ],
+  });
+  const relaxedPending = h.deps.offer(
+    { lease: h.lease, display: { id: '1' } },
+    'sdp',
+    undefined,
+    false,
+    'attempt-relaxed',
+    { peerDeviceId: 'phone', region: 'sg-accel', route: 'all' },
+  );
+  const relaxedOwner = h.owner;
+  h.handlers.get(DESKTOP_LOCAL.REGISTER)(event());
+  await flush();
+  const relaxedCommand = relaxedOwner.send.mock.lastCall[1];
+  expect(relaxedCommand.iceTransportPolicy).toBeUndefined();
+  expect(relaxedCommand.iceServers).toEqual([iceServers[0], ...directCommand.iceServers]);
+  h.handlers.get(DESKTOP_LOCAL.REPLY)(event(), relaxedCommand.id, 'answer');
+  await relaxedPending;
 });

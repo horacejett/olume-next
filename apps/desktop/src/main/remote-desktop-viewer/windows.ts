@@ -26,7 +26,7 @@ import {
   getDeviceLinkStatus,
   getUnresponsiveDeviceIds,
 } from '../device-link/index.js';
-import { loadDesktopIceServers } from '../remote-desktop/iceConfig.js';
+import { loadDesktopVideoIceConfig } from '../remote-desktop/iceConfig.js';
 import {
   assertTrustedAppRendererEvent,
   isTrustedTopLevelCindyRendererEvent,
@@ -1277,14 +1277,18 @@ export class RemoteDesktopViewerWindows {
         );
       }
     });
-    ipcMain.handle(REMOTE_VIEWER.ICE, async (event, generation, attempt) => {
+    ipcMain.handle(REMOTE_VIEWER.ICE, async (event, generation, attempt, direct) => {
       const entry = this.entry(event);
+      if (direct !== undefined && typeof direct !== 'boolean')
+        throwIpcError('INVALID_PARAMS', 'Invalid direct flag');
+      let peerDeviceId: string;
       try {
-        entry.connection.beginMedia(generation, attempt);
+        peerDeviceId = entry.connection.beginMedia(generation, attempt);
       } catch {
         throwIpcError('PRECONDITION_FAILED', 'DESKTOP_VIDEO_STOPPED');
       }
-      const result = await loadDesktopIceServers();
+      if (direct === true) return { kind: 'stun' as const };
+      const result = await loadDesktopVideoIceConfig(peerDeviceId);
       try {
         entry.connection.checkMedia(generation, attempt);
       } catch {

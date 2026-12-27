@@ -1,4 +1,4 @@
-import type { ClipboardSyncIntent, DesktopIceServer, RemoteDesktopRequest } from '@cindy/device-link';
+import type { ClipboardSyncIntent, DesktopVideoIceConfig, RemoteDesktopRequest } from '@cindy/device-link';
 
 export const REMOTE_VIEWER = {
   OPEN: 'remote-desktop-viewer:open',
@@ -135,7 +135,7 @@ export interface RemoteDesktopViewerApi {
     request: RemoteDesktopRequest,
     mediaAttempt?: string,
   ): Promise<unknown>;
-  ice(generation: number, mediaAttempt: string): Promise<DesktopIceServer[]>;
+  ice(generation: number, mediaAttempt: string, direct?: boolean): Promise<DesktopVideoIceConfig>;
   files?(generation: number, action: 'copy' | 'paste' | 'download' | 'cancel' | 'resume' | {
     files: File[];
     point: { x: number; y: number };

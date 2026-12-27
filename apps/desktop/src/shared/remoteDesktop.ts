@@ -8,6 +8,7 @@ import type {
   RemoteDesktopIceCandidate,
   RemoteDesktopIceReply,
   DesktopIceServer,
+  DesktopIceTransportPolicy,
 } from '@cindy/device-link';
 // Initial capture plus three lease-scoped audio retries; also bounds Main's grant.
 export const DESKTOP_AUDIO_RETRY_MS = [3_000, 10_000, 30_000] as const;
@@ -35,6 +36,7 @@ export const DESKTOP_GPU_CAPTURE_FRAME = 'olume-gpu-capture-frame';
 
 export interface DesktopHostCommand {
   iceServers?: DesktopIceServer[];
+  iceTransportPolicy?: DesktopIceTransportPolicy;
   id: string;
   op:
     | 'offer'
@@ -50,6 +52,7 @@ export interface DesktopHostCommand {
   /** Local-only: retain the system-selected Wayland stream for this lease. */
   portalCapture?: boolean;
   attemptId?: string;
+  retire?: true;
   candidates?: RemoteDesktopIceCandidate[];
   after?: number;
   gpuCapture?: boolean;

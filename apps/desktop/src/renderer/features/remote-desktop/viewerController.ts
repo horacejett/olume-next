@@ -183,7 +183,7 @@ export class DesktopViewerController {
   private pasteWait = 0;
   private copyTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingSettings = false;
-  private offers = new Set<import('@cindy/device-link').RemoteDesktopLease>();
+  private offers = new Map<import('@cindy/device-link').RemoteDesktopLease, number>();
   private mediaChanging = false;
   private settingsTimer: ReturnType<typeof setTimeout> | null = null;
   private statsAt = 0;
@@ -228,6 +228,7 @@ export class DesktopViewerController {
       request: this.request,
       send: (message) => this.runtime.receive(message),
       loadIce: (attempt) => api.ice(this.scope.generation, attempt),
+      beginDirect: (attempt) => api.ice(this.scope.generation, attempt, true),
       current: () =>
         this.session.lease && this.state.caps
           ? {
@@ -241,13 +242,15 @@ export class DesktopViewerController {
           : null,
       onAttempt: () => this.clearVideoQuality(),
       onOfferStart: (lease) => {
-        this.offers.add(lease);
+        this.offers.set(lease, (this.offers.get(lease) ?? 0) + 1);
         this.videoStream++;
         this.videoHidden = false;
       },
       onOfferSettled: (lease) => {
-        this.offers.delete(lease);
-        this.applySettings();
+        const remaining = (this.offers.get(lease) ?? 1) - 1;
+        if (remaining > 0) this.offers.set(lease, remaining);
+        else this.offers.delete(lease);
+        if (this.session.lease === lease) this.applySettings();
       },
     });
     const platform = globalThis.window?.electronAPI?.platform;
@@ -1573,7 +1576,7 @@ export class DesktopViewerController {
         this.present('compatibility');
         break;
       case 'fallback':
-        if (message.attemptId !== undefined && !this.media.matches(message.attemptId)) break;
+        if (!this.media.fallback(message)) break;
         this.mediaChanging = false;
         this.streaming = false;
         this.abandonChannelRequests();
