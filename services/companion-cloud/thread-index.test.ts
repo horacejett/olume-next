@@ -111,6 +111,44 @@ test.each(["json", "sqlite"] as const)("%s 群话题跨页、历史补拉、当�
   expect((await restarted.call(`/conversations/${randomUUID()}/threads`)).status).toBe(404);
 });
 
+test.each(["json", "sqlite"] as const)("%s 主帖点名跨页可见，切回普通模式只保留有回复或已关注的主帖", async storage => {
+  const { h, room, guest } = await guestFixture({
+    groupSingleSpeaker: true, groupTopicMode: true, groupMentionAudiences: true,
+    ...(storage === "sqlite" ? { openStorage: initializeSqlite } : {}),
+  });
+  const route = "/conversations/" + room;
+  async function change(chatMode: string) {
+    const { room: { revision: expectedRevision } } = (await h.call(route + "/snapshot")).data as unknown as { room: { revision: number } };
+    expect((await h.call(route, "PATCH", { operationId: randomUUID(), chatMode, expectedRevision })).status).toBe(200);
+  }
+  async function send(text: string, extras: object = {}) {
+    const res = await h.call(route + "/messages", "POST", {
+      operationId: randomUUID(), content: [{ type: "text", text }], mentions: [guest], ...extras,
+    });
+    expect(res.status).toBe(200);
+    return res.data as unknown as Message;
+  }
+  const roots = async (query = "") => {
+    h.advance(1000);
+    const response = await h.call(route + "/threads" + query, "GET", undefined, undefined, "two:a");
+    expect(response.status).toBe(200);
+    return (response.data as unknown as Page).threads.map(t => t.root.id);
+  };
+  const old = await send("转为话题群前的消息");
+  expect(await roots()).toEqual([]);
+  await change("topic");
+  const first = await send("未获回复", { title: "巡检" });
+  const second = await send("提醒所有成员", { mentionAudience: "humans" });
+  const third = await send("回执");
+  const reply = await send("新版已收到", { threadRootId: old.id, mentions: [] });
+  expect(await roots()).toEqual([old.id, third.id, second.id, first.id]);
+  expect(await roots("?before=" + reply.seq)).toEqual([third.id, second.id, first.id]);
+  expect(await roots("?scope=mine")).toEqual([old.id, third.id, first.id]);
+  expect(await roots("?scope=mine&q=" + encodeURIComponent("巡检"))).toEqual([first.id]);
+  await change("standard");
+  expect(await roots("?scope=mine")).toEqual([old.id]);
+});
+
 test("话题投影忽略已删除的根和回复，并精确比较十六位游标", () => {
   const first: Message = {
     id: "root-1", seq: "1", threadRootId: null, authorId: "other",

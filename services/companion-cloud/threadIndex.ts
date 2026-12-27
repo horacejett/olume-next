@@ -129,22 +129,28 @@ export function roomReadBudget(now: () => number, processReadsPerSecond: number,
   };
 }
 
-/** v0.1.166 桌面和移动消费者均使用相同的房间、筛选、分页和未读字段。 */
+// 沿用 makecindy/cindy v0.1.206 Apache-2.0 的 chatServer.ts / chatServerClient.ts
+// 话题投影。主帖和回复都参与个人点名判断，只有回复推进话题未读。
+function mentionedSelf(message: Message, actorId: string) {
+  return message.authorId !== actorId && message.mentions?.includes(actorId) === true &&
+    message.mentionAudience !== "humans" && message.mentionAudience !== "everyone";
+}
+
 export function threadIndexPage<T>(
   history: ThreadHistory,
   actorId: string,
   { limit, scope, cursor, needle }: ReturnType<typeof threadIndexQuery>,
   publicMessage: (message: Message) => T,
+  topicHistory?: Iterable<Message>,
 ) {
   const threads = new Map<string, Thread>();
-  function loadThread(id: string) {
-    const root = history.message(id);
+  function loadThread(id: string, root = history.message(id)) {
     if (!root || !isThreadRoot(root)) return;
     const read = history.reads[id];
     const thread: Thread = {
       root: ref(root),
       latestReply: null,
-      lastMention: null,
+      lastMention: mentionedSelf(root, actorId) ? id : null,
       replyCount: 0,
       following: read?.following ?? false,
       participated: root.authorId === actorId,
@@ -163,8 +169,7 @@ export function threadIndexPage<T>(
     const thread = threads.get(message.threadRootId) ?? loadThread(message.threadRootId);
     if (!thread) continue;
     const own = message.authorId === actorId;
-    const mentioned = !own && message.mentions?.includes(actorId) === true &&
-      message.mentionAudience !== "humans" && message.mentionAudience !== "everyone";
+    const mentioned = mentionedSelf(message, actorId);
     thread.latestReply = ref(message);
     thread.replyCount++;
     thread.participated ||= own;
@@ -183,11 +188,21 @@ export function threadIndexPage<T>(
       thread.recentResponders.delete(thread.recentResponders.keys().next().value!);
   }
 
+  // 只在话题模式补充无回复的主帖。游标之前按序号逆序读取，多取一条判断是否还有下一页。
+  if (topicHistory) {
+    let added = 0;
+    for (const root of topicHistory) {
+      if (threads.has(root.id) || !isThreadRoot(root)) continue;
+      if (scope === "mine" && root.authorId !== actorId && !mentionedSelf(root, actorId)) continue;
+      if (!matchesMessage(root, needle)) continue;
+      loadThread(root.id, root);
+      if (++added > limit) break;
+    }
+  }
   const candidates = [];
   for (const thread of threads.values()) {
-    const active = thread.replyCount > 0 || thread.following;
     const mine = thread.participated || thread.following || thread.lastMention !== null;
-    if (!active || !thread.matches || (scope === "mine" && !mine)) continue;
+    if (!thread.matches || (scope === "mine" && !mine)) continue;
     const activity = thread.latestReply ?? thread.root;
     const order = BigInt(activity.seq);
     if (cursor === null || order < cursor) candidates.push({ thread, activity, order });

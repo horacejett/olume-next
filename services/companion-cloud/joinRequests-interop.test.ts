@@ -136,7 +136,7 @@ async function groupClients(withSend = false, withFiles = false) {
         ${withSend ? `export { createChatGroupSend } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatGroupSend.ts"))};` : ""}
         ${withSend ? `export { ChatResponseError, chatGroupFailure, retryableResponse, rateLimitDeadline } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerErrors.ts"))};` : ""}
         export { createChatGroupManagement, chatGroupCapabilities } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerGroupCore.ts"))};
-        export { createMessageReaders } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerReadsCore.ts"))};
+        export { createMessageReaders, createThreadList } from ${JSON.stringify(path.join(source!, "apps/desktop/src/main/maker-ipc/chatServerReadsCore.ts"))};
         export { createHostReadReceipts } from ${JSON.stringify(path.join(source!, "apps/host/src/agent/groupReadReceiptsCore.ts"))};
         export { createConversationListState } from "@cindy/maker-shared/chatConversationList";
         export { chatGroupInvitationActor } from "@cindy/maker-shared/botGroupPresentation";
@@ -835,4 +835,57 @@ test.skipIf(!source)("v206 桌面上传中文群文件，移动端读取和引�
   await returned.leave(id, randomUUID());
   expect((await transfer(resumed.url, renewed.url)).status).toBe(403);
   await expect(returned.media(id, mediaId)).rejects.toThrow("NOT_MEMBER");
+}, 30_000);
+
+test.skipIf(!source)("v206 双端列出独立主帖与主帖点名，兼容回退后跟帖按最新活动排序", async () => {
+  const clients = await groupClients(true);
+  const { open, close, room, id, guest, token, human } = await workerFixture();
+  await guest("/invite-links/accept", "POST", { operationId: randomUUID(), token });
+  const guestId = (await guest<{ actor: { id: string } }>("/me")).actor.id;
+  await close();
+  const active = await open(true, true, true, { groupTopicMode: true, groupMentionAudiences: true });
+  const { desktop, caps } = await desktopSender(active, human, clients);
+  const snapshot = () => active.host(room + "/snapshot");
+  const controls = clients.createChatGroupManagement({
+    request: active.host, selfId: () => human, recentSnapshot: snapshot, capabilities: () => caps,
+  });
+  await controls.prepareUpdate({ groupId: id, chatMode: "topic", replyMode: "mentioned" })(await snapshot());
+  const post = (title: string, all: boolean) => desktop.sendMessage({
+    groupId: id, clientId: randomUUID(), title, text: "请确认本次进度",
+    mentions: { all, botIds: all ? [] : [guestId] },
+  });
+  const named = await post("跟进排期", false);
+  const broadcast = await post("部门通知", true);
+  expect(named.ok && broadcast.ok).toBe(true);
+  const desktopList = clients.createThreadList({
+    room: async () => id, supported: () => caps.supportsGroupThreadIndex,
+    api: active.guest, knownMembers: () => undefined,
+    messageView: (m: { author: { name: string }; createdAt: string }) => ({
+      authorName: m.author.name, authorBotId: null, createdAt: Date.parse(m.createdAt),
+    }),
+  });
+  const viewer = clients.createChatServerClient(active.guest);
+  const first = await desktopList({ groupId: id, limit: 1 });
+  expect(first).toMatchObject({ threads: [{ rootId: broadcast.messageId, replyCount: 0 }], hasMore: true });
+  expect(first.threads[0]).not.toHaveProperty("mentionedMe");
+  expect(await viewer.listThreads(id, { before: first.nextBefore })).toMatchObject({
+    threads: [{ rootId: named.messageId, rootText: "跟进排期", mentionedMe: true, replyCount: 0,
+      lastMention: { messageId: named.messageId }, unread: { count: 0, mentioned: false }, lastReply: null }],
+    hasMore: false,
+  });
+  expect(await desktopList({ groupId: id, scope: "mine", query: "排期" })).toMatchObject({
+    threads: [{ rootId: named.messageId, mentionedMe: true, lastMention: { messageId: named.messageId } }],
+  });
+  expect(await viewer.listThreads(id, { scope: "mine" })).toMatchObject({ threads: [{ rootId: named.messageId }] });
+  await active.close();
+
+  const back = await open(true, true, "accept");
+  const mobile = clients.createChatServerClient(back.guest);
+  expect(await mobile.listThreads(id)).toMatchObject({ threads: [{ rootId: broadcast.messageId }, { rootId: named.messageId }] });
+  await mobile.send(id, {
+    clientId: randomUUID(), text: "排期已确认", threadRootId: named.messageId, mentions: { all: false, botIds: [] },
+  });
+  expect(await mobile.listThreads(id)).toMatchObject({
+    threads: [{ rootId: named.messageId, mentionedMe: true, replyCount: 1 }, { rootId: broadcast.messageId }],
+  });
 }, 30_000);

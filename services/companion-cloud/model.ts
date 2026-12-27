@@ -2646,6 +2646,8 @@ export function createModel(
       requireRoomAccess(host, targetRoom, requester);
       const hostKey = store.ownerKeyForHuman(host.human.id);
       requireValue(hostKey, 500, "INVALID_STORE");
+      const historyBefore = (before: bigint) =>
+        store.threadIndex?.messagesBefore(hostKey, roomId, before) ?? jsonRoomHistory(targetRoom.messages, before);
       if (parts[2] === "search") {
         requireValue(guestAuthorization.account(ctx.principal)?.active, 401, "UNAUTHENTICATED");
         if (host !== caller) {
@@ -2655,16 +2657,16 @@ export function createModel(
         if (requester.kind === "bot") home(requester, ctx.principal);
         const search = roomSearchQuery(query);
         allowSearch(keyOf(ctx.principal));
-        const messages = store.threadIndex?.messagesBefore(hostKey, roomId, search.before) ??
-          jsonRoomHistory(targetRoom.messages, search.before);
-        return roomSearchPage(messages, search).map(message => publicMessage(message, requester.id));
+        return roomSearchPage(historyBefore(search.before), search).map(message => publicMessage(message, requester.id));
       }
       requireValue(targetRoom.kind === "group", 400, "NOT_A_GROUP");
       const pagination = threadIndexQuery(query);
       allowThreadRead(keyOf(ctx.principal));
       const history = store.threadIndex?.history(hostKey, roomId, requester.id) ??
         jsonThreadHistory(targetRoom, requester.id);
-      return threadIndexPage(history, requester.id, pagination, message => publicMessage(message, requester.id));
+      const topicHistory = targetRoom.chat_mode === "topic"
+        ? historyBefore(pagination.cursor ?? BigInt(Number.MAX_SAFE_INTEGER) + 1n) : undefined;
+      return threadIndexPage(history, requester.id, pagination, message => publicMessage(message, requester.id), topicHistory);
     }
     if (route === "/executions/availability" && method === "POST") {
       const { ids, homeBots, fullState } = workTargets(ctx, body);
