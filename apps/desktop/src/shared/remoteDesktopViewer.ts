@@ -56,6 +56,8 @@ export interface RemoteViewerPreferences {
   clipboardSync: boolean;
   lockOnExit: boolean;
   connectionRoute: RemoteDesktopConnectionRoute;
+  localIme: boolean;
+  smartKeyMapping: boolean;
 }
 export const DEFAULT_VIEWER_PREFERENCES: RemoteViewerPreferences = {
   audio: true,
@@ -64,7 +66,22 @@ export const DEFAULT_VIEWER_PREFERENCES: RemoteViewerPreferences = {
   clipboardSync: false,
   lockOnExit: false,
   connectionRoute: 'auto',
+  localIme: false,
+  smartKeyMapping: true,
 };
+const DESKTOP_PLATFORMS = new Set(['darwin', 'win32', 'linux']);
+export function isCrossPlatformKeyMapping(
+  viewerPlatform: string | undefined,
+  hostPlatform: string | undefined,
+): boolean {
+  return (
+    typeof viewerPlatform === 'string' &&
+    typeof hostPlatform === 'string' &&
+    DESKTOP_PLATFORMS.has(viewerPlatform) &&
+    DESKTOP_PLATFORMS.has(hostPlatform) &&
+    (viewerPlatform === 'darwin') !== (hostPlatform === 'darwin')
+  );
+}
 export interface RemoteViewerSafety {
   privacyActive: boolean;
   notice: string | null;

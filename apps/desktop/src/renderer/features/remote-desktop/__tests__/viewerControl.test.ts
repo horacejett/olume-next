@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { RemoteDesktopLease } from '@cindy/device-link';
+import { DEFAULT_VIEWER_PREFERENCES } from '../../../../shared/remoteDesktopViewer';
 import type {
   RememberedViewerResolution,
   RemoteDesktopViewerApi,
@@ -60,6 +61,7 @@ async function fixture(
     }),
   );
   const moveWindowHere = vi.fn(async () => ({ moved: true }));
+  const switchInputSource = vi.fn(async () => ({ switched: true }));
   const control = vi.fn(async (enabled: boolean) => ({ controlling: enabled }));
   if (firstControl) control.mockImplementationOnce(() => firstControl);
   const heartbeat = vi.fn(async () => ({ controlling: true }));
@@ -121,6 +123,8 @@ async function fixture(
           return switchDisplay(request.displayId, request.serial);
         case 'moveWindowHere':
           return moveWindowHere();
+        case 'switchInputSource':
+          return switchInputSource();
         case 'control':
           return control(request.enabled);
         case 'heartbeat':
@@ -159,7 +163,7 @@ async function fixture(
     snapshot = state;
   });
   await vi.advanceTimersByTimeAsync(0);
-  return { control, heartbeat, clipboard, resolution, memory, api, root, switchDisplay, moveWindowHere };
+  return { control, heartbeat, clipboard, resolution, memory, api, root, switchDisplay, moveWindowHere, switchInputSource };
 }
 const present = () => runtime.post?.({ type: 'streaming', epoch: 'lease' });
 const mode4k = { id: '4k', width: 3840, height: 2160, current: false };
@@ -790,6 +794,131 @@ it('changes portrait resolution using the same temporary screen lease', async ()
   expect(runtime.receive.mock.calls.filter(([m]) => m.type === 'init')).toHaveLength(1);
 });
 
+it('enables swapCmdCtrl across darwin/non-darwin peers, updates on preference change', async () => {
+  vi.stubGlobal('window', { electronAPI: { platform: 'darwin' } });
+  let savedPrefs = { ...DEFAULT_VIEWER_PREFERENCES, privacyScreen: false };
+  try {
+    await fixture(undefined, false, {
+      caps: { platform: 'win32' },
+      api: {
+        preferences: async (_generation, patch) => {
+          if (patch) savedPrefs = { ...savedPrefs, ...patch };
+          return savedPrefs;
+        },
+      },
+    });
+    present();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(runtime.receive.mock.calls.find(([m]) => m.type === 'init')?.[0]).toMatchObject({
+      swapCmdCtrl: true,
+    });
+
+    await controller.preference({ smartKeyMapping: false });
+    expect(runtime.receive).toHaveBeenCalledWith({ type: 'keyMapping', swapCmdCtrl: false });
+
+    await controller.preference({ smartKeyMapping: true });
+    expect(runtime.receive).toHaveBeenCalledWith({ type: 'keyMapping', swapCmdCtrl: true });
+
+    controller.dispose();
+    runtime.receive.mockClear();
+    await fixture(undefined, false, { caps: { platform: 'darwin' } });
+    expect(runtime.receive.mock.calls.find(([m]) => m.type === 'init')?.[0]).toMatchObject({
+      swapCmdCtrl: false,
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('uses native switchInputSource when supported, falls back by host platform otherwise, and restores focus', async () => {
+  const { switchInputSource } = await fixture(undefined, false, {
+    caps: { switchInputSource: true, extendedKeys: true },
+  });
+  present();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(runtime.receive).toHaveBeenCalledWith(
+    expect.objectContaining({ type: 'init', extendedKeys: true, localIme: false }),
+  );
+  runtime.receive.mockClear();
+  await expect(controller.switchInputSource()).resolves.toBe(true);
+  expect(switchInputSource).toHaveBeenCalledOnce();
+  expect(runtime.receive).toHaveBeenCalledWith({ type: 'focusInput' });
+  expect(runtime.receive).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'events' }));
+
+  controller.dispose();
+  const fallback = await fixture(undefined, false, {
+    caps: { switchInputSource: false, platform: 'darwin' },
+  });
+  present();
+  await vi.advanceTimersByTimeAsync(0);
+  runtime.receive.mockClear();
+  await expect(controller.switchInputSource()).resolves.toBe(true);
+  expect(fallback.switchInputSource).not.toHaveBeenCalled();
+  expect(runtime.receive).toHaveBeenCalledWith({
+    type: 'events',
+    events: [
+      { kind: 'key', code: 'ControlLeft', down: true },
+      { kind: 'key', code: 'Space', down: true },
+      { kind: 'key', code: 'Space', down: false },
+      { kind: 'key', code: 'ControlLeft', down: false },
+    ],
+  });
+  expect(runtime.receive).toHaveBeenCalledWith({ type: 'focusInput' });
+
+  controller.dispose();
+  const winFallback = await fixture(undefined, false, {
+    caps: { switchInputSource: false, platform: 'win32' },
+  });
+  present();
+  await vi.advanceTimersByTimeAsync(0);
+  runtime.receive.mockClear();
+  await expect(controller.switchInputSource()).resolves.toBe(true);
+  expect(winFallback.switchInputSource).not.toHaveBeenCalled();
+  expect(runtime.receive).toHaveBeenCalledWith({
+    type: 'events',
+    events: [
+      { kind: 'key', code: 'MetaLeft', down: true },
+      { kind: 'key', code: 'Space', down: true },
+      { kind: 'key', code: 'Space', down: false },
+      { kind: 'key', code: 'MetaLeft', down: false },
+    ],
+  });
+  expect(runtime.receive).toHaveBeenCalledWith({ type: 'focusInput' });
+});
+
+it('syncs localIme preference to runtime, publishes composition updates, and clears composition when returning to remote IME', async () => {
+  let savedLocalIme = false;
+  await fixture(undefined, false, {
+    api: {
+      preferences: async (_generation, patch) => {
+        if (typeof patch?.localIme === 'boolean') savedLocalIme = patch.localIme;
+        return {
+          audio: true,
+          privacyScreen: false,
+          hostMute: false,
+          clipboardSync: false,
+          lockOnExit: false,
+          connectionRoute: 'auto',
+          localIme: savedLocalIme,
+          smartKeyMapping: true,
+        };
+      },
+    },
+  });
+  present();
+  await vi.advanceTimersByTimeAsync(0);
+  await controller.preference({ localIme: true });
+  expect(runtime.receive).toHaveBeenCalledWith({ type: 'inputMode', localIme: true });
+  await expect(controller.switchInputSource()).resolves.toBe(false);
+  runtime.post?.({ type: 'composition', active: true, text: 'ni hao', epoch: 'lease' });
+  expect(snapshot.composition).toEqual({ active: true, text: 'ni hao' });
+  await controller.preference({ localIme: false });
+  expect(runtime.receive).toHaveBeenCalledWith({ type: 'inputMode', localIme: false });
+  expect(snapshot.composition).toBeNull();
+  runtime.post?.({ type: 'composition', active: true, text: 'stale', epoch: 'lease' });
+  expect(snapshot.composition).toBeNull();
+});
+
 it('orders manual copy/paste transfers and reports failure without reconnecting', async () => {
   const current = await fixture();
   present();
@@ -836,6 +965,8 @@ const syncOn = async (clipboardSync: RemoteDesktopViewerApi['clipboardSync']) =>
         hostMute: false,
         clipboardSync: true,
         lockOnExit: false,
+        localIme: false,
+        smartKeyMapping: true,
         connectionRoute: 'auto',
       }),
     },
@@ -853,7 +984,7 @@ it('uses the file bridge once per gesture and only replays plain paste when no f
     const files = vi.fn<NonNullable<RemoteDesktopViewerApi['files']>>().mockResolvedValue(true);
     const clipboardSync = vi.fn(async () => idle);
     await fixture(undefined, false, { caps: { desktopFiles: true, clipboardSync: true },
-      api: { files, clipboardSync, preferences: async () => ({ audio: true, privacyScreen: false, hostMute: false, clipboardSync: true, lockOnExit: false, connectionRoute: 'auto' }) } });
+      api: { files, clipboardSync, preferences: async () => ({ audio: true, privacyScreen: false, hostMute: false, clipboardSync: true, lockOnExit: false, localIme: false, smartKeyMapping: true, connectionRoute: 'auto' }) } });
     present();
     await vi.advanceTimersByTimeAsync(0);
     expect(runtime.receive.mock.calls.find(([m]) => m.type === 'init')?.[0]).toMatchObject({
@@ -979,6 +1110,8 @@ it('a display switch that drops and regains control without a reconnect drops th
         hostMute: false,
         clipboardSync: true,
         lockOnExit: false,
+        localIme: false,
+        smartKeyMapping: true,
         connectionRoute: 'auto',
       }),
     },

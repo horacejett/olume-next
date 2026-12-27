@@ -33,6 +33,8 @@ vi.mock('../preferences', () => ({
     hostMute: false,
     clipboardSync: false,
     lockOnExit: fixture.lockOnExit,
+    localIme: false,
+    smartKeyMapping: true,
     connectionRoute: 'auto',
   }),
   writeViewerPreferences: async (_target: string, patch: object) => ({
@@ -41,6 +43,8 @@ vi.mock('../preferences', () => ({
     hostMute: false,
     clipboardSync: false,
     lockOnExit: fixture.lockOnExit,
+    localIme: false,
+    smartKeyMapping: true,
     connectionRoute: 'auto',
     ...patch,
   }),

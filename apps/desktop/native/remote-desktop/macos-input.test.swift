@@ -58,6 +58,11 @@ precondition(keys.isEmpty && capsLockActive, "releaseAll must clear held keys wi
 precondition(applyCapsLockState(true) && !capsLockActive)
 precondition(!applyCapsLockState(false) && !capsLockActive)
 print("native keyboard flags passed")
+precondition(nextInputSourceIndex(ids: [], currentId: nil) == nil)
+precondition(nextInputSourceIndex(ids: ["abc"], currentId: "abc") == nil)
+precondition(nextInputSourceIndex(ids: ["abc", "pinyin"], currentId: "abc") == 1)
+precondition(nextInputSourceIndex(ids: ["abc", "pinyin"], currentId: "pinyin") == 0)
+precondition(nextInputSourceIndex(ids: ["abc", "pinyin"], currentId: "other") == 0)
 
 for press: Int64 in [36, 100000] {
   var gate = PrivacyInputGate()

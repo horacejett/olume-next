@@ -1,6 +1,7 @@
 import Foundation
 import ApplicationServices
 import AppKit
+import Carbon.HIToolbox
 import IOKit.graphics
 import Security
 import Darwin
@@ -193,6 +194,54 @@ func applyCapsLockState(_ down: Bool) -> Bool {
     return false
   }
   keys.remove(57)
+  return false
+}
+func selectableInputSources() -> [(id: String, source: TISInputSource)] {
+  let filter: [CFString: Any] = [
+    kTISPropertyInputSourceCategory: kTISCategoryKeyboardInputSource!,
+    kTISPropertyInputSourceIsSelectCapable: true,
+    kTISPropertyInputSourceIsEnabled: true,
+  ]
+  guard let list = TISCreateInputSourceList(filter as CFDictionary, false)?.takeRetainedValue() as? [TISInputSource] else {
+    return []
+  }
+  var result: [(id: String, source: TISInputSource)] = []
+  for item in list {
+    guard let rawType = TISGetInputSourceProperty(item, kTISPropertyInputSourceType),
+      let type = Unmanaged<CFString>.fromOpaque(rawType).takeUnretainedValue() as String?,
+      type == (kTISTypeKeyboardLayout as String) || type == (kTISTypeKeyboardInputMode as String),
+      let rawId = TISGetInputSourceProperty(item, kTISPropertyInputSourceID)
+    else { continue }
+    let id = Unmanaged<CFString>.fromOpaque(rawId).takeUnretainedValue() as String
+    if !id.isEmpty { result.append((id: id, source: item)) }
+  }
+  return result
+}
+func nextInputSourceIndex(ids: [String], currentId: String?) -> Int? {
+  guard ids.count > 1 else { return nil }
+  if let currentId = currentId, let index = ids.firstIndex(of: currentId) {
+    return (index + 1) % ids.count
+  }
+  return 0
+}
+func switchInputSource() -> Bool {
+  CFRunLoopRunInMode(.defaultMode, 0.01, false)
+  let sources = selectableInputSources()
+  let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+  let currentId = current.flatMap { source -> String? in
+    guard let raw = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { return nil }
+    return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+  }
+  if let nextIndex = nextInputSourceIndex(ids: sources.map(\.id), currentId: currentId) {
+    let ok = TISSelectInputSource(sources[nextIndex].source) == noErr
+    if ok { CFRunLoopRunInMode(.defaultMode, 0.01, false) }
+    return ok
+  }
+  if sources.count == 1 {
+    key(56, true)
+    key(56, false)
+    return true
+  }
   return false
 }
 func key(_ code: CGKeyCode, _ down: Bool) {
@@ -1951,6 +2000,9 @@ while let line = readLine() {
         RemoteFocusedWindow.current()?.move(to: $0) == true
       } ?? false
       if !applied { failureWord = "unmoved" }
+    } else if event["kind"] as? String == "switchInputSource" {
+      applied = (confine.map { confineFocusedWindow($0) } ?? true) && switchInputSource()
+      if !applied { failureWord = "unswitched" }
     } else { apply(event) }
   }
   print(applied ? "ok" : failureWord); fflush(stdout)

@@ -12,6 +12,7 @@ const lifecycle = vi.hoisted(() => ({
   releaseInput: vi.fn(),
   setControl: vi.fn(),
   selectDisplay: vi.fn(),
+  switchInputSource: vi.fn(async () => true),
   setFollowWindow: vi.fn<DesktopViewerController['setFollowWindow']>(),
   moveWindowHere: vi.fn<DesktopViewerController['moveWindowHere']>(async () => true),
   openDisplay: vi.fn<DesktopViewerController['openDisplay']>(async () => {}),
@@ -48,6 +49,7 @@ vi.mock('../viewerController', async (importOriginal) => ({
     }
     dispose = lifecycle.disposed;
     releaseInput = lifecycle.releaseInput;
+    switchInputSource = lifecycle.switchInputSource;
     setControl = lifecycle.setControl;
     selectDisplay = lifecycle.selectDisplay;
     setFollowWindow = lifecycle.setFollowWindow;
@@ -132,6 +134,8 @@ it.each(clipboardNotices)('shows %s briefly without retry', async (notice) => {
       hostMute: false,
       clipboardSync: true,
       lockOnExit: false,
+      localIme: false,
+      smartKeyMapping: true,
       connectionRoute: 'auto',
     },
     safety: { privacyActive: false, notice, clipboardProgress: null },
@@ -244,6 +248,8 @@ it('confirms toolbar and native exits, keeps cancellation connected, and discard
       hostMute: false,
       clipboardSync: false,
       lockOnExit: false,
+      localIme: false,
+      smartKeyMapping: true,
       connectionRoute: 'auto',
     },
     safety: { privacyActive: false, notice: null, clipboardProgress: null },
@@ -328,6 +334,8 @@ it('hides view-only controls and enables desktop actions only after control is c
       hostMute: false,
       clipboardSync: false,
       lockOnExit: false,
+      localIme: false,
+      smartKeyMapping: true,
       connectionRoute: 'auto',
     },
     safety: { privacyActive: false, notice: null, clipboardProgress: null },
@@ -388,6 +396,8 @@ it('hides view-only controls and enables desktop actions only after control is c
       hostMute: true,
       clipboardSync: true,
       lockOnExit: true,
+      localIme: false,
+      smartKeyMapping: true,
       connectionRoute: 'auto',
     },
   };
@@ -500,6 +510,8 @@ it.each([
         hostMute: false,
         clipboardSync: false,
         lockOnExit: false,
+        localIme: false,
+        smartKeyMapping: true,
         connectionRoute: 'auto',
       },
       safety: { privacyActive: false, notice: null, clipboardProgress: null },
@@ -603,6 +615,8 @@ it('announces an active privacy screen without a banner or toolbar setting marke
         hostMute: false,
         clipboardSync: true,
         lockOnExit: false,
+        localIme: false,
+        smartKeyMapping: true,
         connectionRoute: 'auto',
       },
       safety: { privacyActive: true, notice: null, clipboardProgress: null },
@@ -774,6 +788,8 @@ it('offers native and follow window with confirmed dimensions and no separate mo
       hostMute: false,
       clipboardSync: false,
       lockOnExit: false,
+      localIme: false,
+      smartKeyMapping: true,
       connectionRoute: 'auto',
     },
     turnAvailable: null,
@@ -886,6 +902,8 @@ it('explains why a manual clipboard transfer failed and clears it on the next at
         hostMute: false,
         clipboardSync: false,
         lockOnExit: false,
+        localIme: false,
+        smartKeyMapping: true,
         connectionRoute: 'auto',
       },
       safety: { privacyActive: false, notice: null, clipboardProgress: null },
@@ -994,6 +1012,8 @@ async function mountMultiDisplayViewer() {
       hostMute: false,
       clipboardSync: false,
       lockOnExit: false,
+      localIme: false,
+      smartKeyMapping: true,
       connectionRoute: 'auto',
     },
     safety: { privacyActive: false, notice: null, clipboardProgress: null },
@@ -1007,6 +1027,25 @@ async function mountMultiDisplayViewer() {
   };
   return multi;
 }
+
+it('offers the shortcut mapping switch only when crossing platforms and closes a stale panel', async () => {
+  const multi = await mountMultiDisplayViewer();
+  await act(async () => lifecycle.update?.(multi));
+  fireEvent.click(
+    screen.getByRole('button', { name: i18n.t('remoteDesktop.viewer.keyboardPanel') }),
+  );
+  const smartToggle = await screen.findByLabelText(
+    i18n.t('remoteDesktop.viewer.smartKeyMapping'),
+  );
+  fireEvent.click(smartToggle);
+  expect(lifecycle.preference).toHaveBeenCalledWith({ smartKeyMapping: false });
+
+  await act(async () => {
+    lifecycle.update?.({ ...multi, caps: { ...multi.caps!, platform: 'darwin' } });
+  });
+  expect(screen.queryByRole('button', { name: i18n.t('remoteDesktop.viewer.keyboardPanel') })).toBeNull();
+  expect(screen.queryByLabelText(i18n.t('remoteDesktop.viewer.smartKeyMapping'))).toBeNull();
+});
 
 it('offers window following only on supported hosts and uses the same fallback display label as the tabs', async () => {
   const multi = await mountMultiDisplayViewer();
@@ -1161,6 +1200,8 @@ it('keeps fullscreen toolbar select tracking intact when display tabs unmount wi
       hostMute: false,
       clipboardSync: false,
       lockOnExit: false,
+      localIme: false,
+      smartKeyMapping: true,
       connectionRoute: 'auto',
     },
     safety: { privacyActive: false, notice: null, clipboardProgress: null },
@@ -1269,6 +1310,8 @@ it('shows one-click multi-display window action only when host supports multiDis
       hostMute: false,
       clipboardSync: false,
       lockOnExit: false,
+      localIme: false,
+      smartKeyMapping: true,
       connectionRoute: 'auto',
     },
     safety: { privacyActive: false, notice: null, clipboardProgress: null },
@@ -1524,6 +1567,8 @@ it('closes a Windows child display window directly back to main without disconne
         hostMute: false,
         clipboardSync: false,
         lockOnExit: false,
+        localIme: false,
+        smartKeyMapping: true,
         connectionRoute: 'auto',
       },
       safety: { privacyActive: false, notice: null, clipboardProgress: null },
@@ -1568,6 +1613,8 @@ it('switches connection route from Display & Sound and explains when relay has n
       hostMute: false,
       clipboardSync: false,
       lockOnExit: false,
+      localIme: false,
+      smartKeyMapping: true,
       connectionRoute: 'auto',
     },
     turnAvailable: null,
@@ -1609,4 +1656,89 @@ it('switches connection route from Display & Sound and explains when relay has n
   expect(
     panel.getByText(i18n.t('remoteDesktop.viewer.connectionRouteRelayUnavailable')),
   ).toBeDefined();
+});
+
+it('exposes the remote input source switcher, local IME toggle, and visible composition preedit bar', async () => {
+  await i18n.changeLanguage('zh-CN');
+  Object.assign(window, {
+    electronAPI: {
+      remoteDesktopViewer: {
+        onActive: () => () => {},
+        onLocale: () => () => {},
+        onCloseRequested: () => () => {},
+        state: async () => ({ generation: 1 }),
+        rendererReady: async () => {},
+        presentationReady: async () => {},
+        inputFocus: async () => {},
+      },
+    },
+  });
+  const view = render(<RemoteDesktopViewerWindow />);
+  const snapshot: ViewerSnapshot = {
+    target: { deviceId: 'host', name: 'Mac' },
+    status: 'live',
+    error: null,
+    controlling: true,
+    controlPending: false,
+    caps: {
+      version: 1,
+      enabled: true,
+      canControl: true,
+      platform: 'darwin',
+      displays: [{ id: 'one', name: 'Display', width: 1920, height: 1080 }],
+      extendedKeys: true,
+      switchInputSource: true,
+    },
+    displayId: 'one',
+    transport: 'direct',
+    latency: null,
+    settings: { fps: 30, quality: 'auto', audio: false },
+    ready: true,
+    preferences: {
+      audio: false,
+      privacyScreen: false,
+      hostMute: false,
+      clipboardSync: false,
+      lockOnExit: false,
+      connectionRoute: 'auto',
+      localIme: false,
+      smartKeyMapping: true,
+    },
+    turnAvailable: null,
+    safety: { privacyActive: false, notice: null, clipboardProgress: null },
+    receiveRate: null,
+    videoQuality: null,
+    closing: false,
+    credential: null,
+    credentialBusy: false,
+    credentialNotice: null,
+    fittedDisplay: null,
+    composition: null,
+  };
+  await act(async () => lifecycle.update?.(snapshot));
+  const switcher = screen.getByRole('button', {
+    name: i18n.t('remoteDesktop.viewer.switchInputSource'),
+  });
+  expect((switcher as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.click(switcher);
+  expect(lifecycle.switchInputSource).toHaveBeenCalledOnce();
+
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('remoteDesktop.viewer.displayPanel') }));
+  const panel = within(screen.getByRole('dialog', { name: i18n.t('remoteDesktop.viewer.displayPanel') }));
+  const toggle = panel.getByRole('switch', { name: i18n.t('remoteDesktop.viewer.localIme') });
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
+  fireEvent.click(toggle);
+  expect(lifecycle.preference).toHaveBeenCalledWith({ localIme: true });
+
+  await act(async () =>
+    lifecycle.update?.({
+      ...snapshot,
+      preferences: { ...snapshot.preferences, localIme: true },
+      composition: { active: true, text: 'fang dong' },
+    }),
+  );
+  expect((switcher as HTMLButtonElement).disabled).toBe(true);
+  const imeBar = view.container.querySelector<HTMLDivElement>('.remote-viewer-ime-bar')!;
+  expect(imeBar.getAttribute('data-composing')).toBe('true');
+  expect(imeBar.textContent).toContain('fang dong');
 });

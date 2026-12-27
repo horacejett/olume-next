@@ -590,6 +590,8 @@ it.each([true, false])(
         hostMute: false,
         clipboardSync: false,
         lockOnExit: true,
+        localIme: false,
+        smartKeyMapping: true,
         connectionRoute: 'auto',
       }),
       credentials: { dispose, run: vi.fn() },

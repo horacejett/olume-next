@@ -1761,6 +1761,10 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
   },
   stopInput: (lease, displayId) => input.stop(lease, displayId),
   releaseInput: () => input.release(),
+  switchInputSource:
+    process.platform === 'darwin' || process.platform === 'win32'
+      ? () => input.switchInputSource()
+      : undefined,
   windowDisplay: process.platform === 'darwin' ? {
     switchInput: (id, lease) => input.switchInput(id, lease),
     moveHere: (id) => input.moveWindowHere(id),

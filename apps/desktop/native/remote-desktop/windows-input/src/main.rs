@@ -469,6 +469,15 @@ fn main() {
                         mouse(MOUSEEVENTF_HWHEEL, 0, 0, dx as u32);
                     }
                 }
+                "switchInputSource" => {
+                    release(&mut keys, &mut buttons);
+                    let layouts = unsafe { GetKeyboardLayoutList(0, std::ptr::null_mut()) };
+                    let modifier = if layouts > 1 { 0x5b } else { 0xa2 };
+                    key(modifier, true, false);
+                    key(0x20, true, false);
+                    key(0x20, false, false);
+                    key(modifier, false, false);
+                }
                 _ => (),
             }
         }

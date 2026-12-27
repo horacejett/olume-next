@@ -57,3 +57,33 @@ it('keeps legacy clipboard and privacy choices isolated from route preferences',
   await expect(writeViewerPreferences('computer', { connectionRoute: true as unknown as 'auto' }))
     .rejects.toThrow('INVALID_REQUEST');
 });
+
+it('defaults smartKeyMapping on, persists per device, and rejects non-booleans', async () => {
+  expect(readViewerPreferences('computer')).toMatchObject({
+    smartKeyMapping: true,
+  });
+  await writeViewerPreferences('computer', {
+    smartKeyMapping: false,
+  });
+  expect(readViewerPreferences('computer')).toMatchObject({
+    smartKeyMapping: false,
+  });
+  expect(readViewerPreferences('other')).toMatchObject({
+    smartKeyMapping: true,
+  });
+  await expect(
+    writeViewerPreferences('computer', { smartKeyMapping: 'yes' as unknown as boolean }),
+  ).rejects.toThrow('INVALID_REQUEST');
+});
+
+it('defaults localIme off, persists per-device override, and removes it when reset to false', async () => {
+  const file = join(fixture.directory, 'remote-desktop-viewer.json');
+  expect(readViewerPreferences('computer').localIme).toBe(false);
+  await writeViewerPreferences('computer', { localIme: true });
+  expect(readViewerPreferences('computer').localIme).toBe(true);
+  expect(readViewerPreferences('other').localIme).toBe(false);
+  expect(Object.values(JSON.parse(readFileSync(file, 'utf8')))).toEqual([{ localIme: true }]);
+  await writeViewerPreferences('computer', { localIme: false });
+  expect(readViewerPreferences('computer').localIme).toBe(false);
+  expect(Object.values(JSON.parse(readFileSync(file, 'utf8')))).toEqual([{}]);
+});
