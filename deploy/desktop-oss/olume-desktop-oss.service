@@ -1,0 +1,24 @@
+[Unit]
+Description=OLUME desktop installer redirects
+After=network.target
+
+[Service]
+Type=exec
+DynamicUser=yes
+User=olume-download
+WorkingDirectory=/opt/olume-desktop-oss/current
+ExecStart=/opt/olume-runtime/node-v22.22.3-linux-x64/bin/node /opt/olume-desktop-oss/current/server.cjs serve
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32 100.100.100.200/32
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

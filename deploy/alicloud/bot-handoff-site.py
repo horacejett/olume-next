@@ -10,6 +10,7 @@ HERE = Path(__file__).resolve().parent
 SPLIT_HASH = '340752fc3d6dbf750ff02bba5651d094c15f659a82f9bbc9adfe6f568defab49'
 SITE_HASH = 'ab04070925f41a3b5a2e1beeb6744dd94ba668695883ec5e811827d3e1236b00'
 DESKTOP_HASH = 'a787ca6a646eac88ce5082f292bb7f35cd120acf3ca9f265db614cf839b7817a'
+DESKTOP_OSS_HASH = 'fb144a55ba29a8b55d5a058758ecb00342018ed4db2823ce65af35827c8fcb64'
 INCLUDE = '    include /etc/nginx/snippets/olume-desktop-updates.conf;\n'
 PROXY = '        proxy_pass http://127.0.0.1:8793;\n'
 GATE = '/run/olume-bot-handoff'
@@ -57,14 +58,19 @@ def render(site, desktop, catalog=None):
         base = catalog.render(site.encode(), 'detach', snippet)
         require(catalog.render(base, 'attach', snippet) == site.encode(), 'CATALOG_ROUTE_MISMATCH')
         site = base.decode()
+    binding = ''
     if desktop is None:
         require(digest(site) == SPLIT_HASH and INCLUDE not in site, 'SITE_MISMATCH')
     else:
         require(digest(site) == SITE_HASH and site.count(INCLUDE) == 1 and
                 digest(site.replace(INCLUDE, '')) == SPLIT_HASH, 'SITE_MISMATCH')
-        require(digest(desktop) == DESKTOP_HASH, 'DESKTOP_SNIPPET_MISMATCH')
+        desktop_hash = digest(desktop)
+        require(desktop_hash in (DESKTOP_HASH, DESKTOP_OSS_HASH), 'DESKTOP_SNIPPET_MISMATCH')
+        # 原发布器在停机前和复原时比对整份交接模板。绑定 OSS 摘要，保留静态版旧模板逐字一致。
+        if desktop_hash == DESKTOP_OSS_HASH:
+            binding = f'# desktop-sha256 {desktop_hash}\n'
     require(original.count(PROXY) == 5, 'SITE_MISMATCH')
-    return LANES + original.replace(PROXY, CHECK + PROXY)
+    return LANES + binding + original.replace(PROXY, CHECK + PROXY)
 
 
 def fixture(candidate, desktop):

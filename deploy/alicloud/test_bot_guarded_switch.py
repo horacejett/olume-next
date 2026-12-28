@@ -25,6 +25,31 @@ site = scope['module']('bot-handoff-site.py')
 
 
 class CatalogHandoffTest(unittest.TestCase):
+    def test_oss_handoff_pins_the_exact_download_mode(self):
+        base = runpy.run_path(str(HERE / 'bot-handoff-site.py'))['baseline']().encode()
+        desktop = (HERE / 'nginx-desktop-updates.conf').read_bytes()
+        oss = (HERE / 'nginx-desktop-updates-oss.conf').read_bytes()
+        catalog = scope['module']('public-catalog-site.py')
+        attached = catalog.render(base, 'attach', oss)
+        self.assertEqual(attached, catalog.render(base, 'attach', desktop))
+        self.assertEqual(catalog.render(attached, 'detach', oss), base)
+        runtime = SimpleNamespace(site=site, cli=SimpleNamespace(module=scope['module'], root_file=Mock()))
+        with patch.object(os.path, 'lexists', return_value=True):
+            for original in (base, attached):
+                runtime.cli.root_file.return_value = oss
+                saved, candidate = handoff.Runtime.site_pair(runtime, original)
+                self.assertEqual(saved, original)
+                self.assertEqual(candidate.count(site.CHECK.encode()), 5)
+                self.assertEqual(candidate.count(site.INCLUDE.encode()), 1)
+                self.assertEqual(candidate.count(catalog.ROUTE), int(original == attached))
+                self.assertEqual(handoff.Runtime.site_pair(runtime, saved)[1], candidate)
+                # 原有停机和复原检查均比较 site_pair(...)[1]。中途换为另一合法片段也必须失败。
+                runtime.cli.root_file.return_value = desktop
+                self.assertNotEqual(handoff.Runtime.site_pair(runtime, saved)[1], candidate)
+                runtime.cli.root_file.return_value = oss.replace(b'127.0.0.1:8797', b'127.0.0.1:8798')
+                with self.assertRaisesRegex(ValueError, 'DESKTOP_SNIPPET_MISMATCH'):
+                    handoff.Runtime.site_pair(runtime, original)
+
     def test_bundled_switch_preserves_public_catalog_and_checks_original(self):
         base = runpy.run_path(str(HERE / 'bot-handoff-site.py'))['baseline']().encode()
         desktop = (HERE / 'nginx-desktop-updates.conf').read_bytes()

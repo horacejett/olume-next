@@ -2,7 +2,22 @@
 
 北京时间 2026-12-27 09:16:50 完成静态入口部署。云端代码 `b9d12143cd6448fbe932bd5d148de42558b9cca8`。首次检查时公开目录为空，未放置测试版本。实际发布平台、版本、签名和安装验收以[桌面交接](https://github.com/horacejett/olume-next/blob/codex/olume-foundation/docs/olume/HANDOVER.md)为准。
 
-## 地址和边界
+## OSS 下载切换
+
+2026-12-28 10:40:29 北京时间起，`c.olume.cn/desktop-updates/` 继续提供按平台和架构划分的清单、日志和下载页。安装包原链接向本机独立进程请求签名，返回 302 和空正文，禁止缓存。浏览器直接从深圳私有 OSS 读取安装包。GET 与 HEAD 分别签发，120 秒内可以发起请求。重试从固定入口重新获取链接。不要把临时签名写入清单、日志或工单。旧版两站、历史对象、登录验证和 BOT 服务保持原状。
+
+- 新机器绑定 OlumeNextReleaseShenzhen 实例角色，策略 OlumeNextReleaseDesktopOnly 仅授权 `olume-update/olume-next/desktop/*` 的 GetObject 与 PutObject。经 IMDSv2 获取临时凭据。授权按实例生效。未设置长期密钥、公开桶、列举或删除权限。使用独立路径，保留旧版 `desktop/`。新链接仍然允许匿名下载已发布软件。
+- [签发与回退步骤](../deploy/desktop-oss/README.md#深圳运行与恢复)。服务 `olume-desktop-oss.service` 只监听 127.0.0.1:8797，代码位于 `/opt/olume-desktop-oss/52f10006cbad`。归档 SHA-256 为 `52f10006cbad7748162866eb70ed32dc08d4a118657b28c5c1a54cb0ffc4eba6`。受保护的切换工具在 `/root/desktop-oss-20261228a`，用该目录的 SHA256SUMS 校验。生效片段为 `fb144a55ba29a8b55d5a058758ecb00342018ed4db2823ce65af35827c8fcb64`，站点主文件仍为 `ba8c9052064bd3e7349dc9cbeb058bb4ac18522dcbf9474f31931f34b25570b5`。
+- 实际上线仅有 0.0.67 darwin-arm64。内网上传后回读、第二次已有对象校验、公网经原地址下载的 656,300,579 字节均匹配 `7f1f758ef2613ebc03ef42ba97d5b5a5b32455baefba4ef0e4e1d7de9d10d6b6`。WebKit 和 Chromium 均实际点击并确认 OSS 下载事件及文件名后取消，完整校验另用发行器完成。清单、页面、索引和 0.0.67 公告与切换前摘要一致，另三个平台清单仍是 404。公网从偏移 1 MiB 读取 32 MiB 得到 206，同期清单、公告索引、健康检查、下载页均为 200，分别用时 41、124、128、250 毫秒。一次外网采样不代表容量上限。
+- 预检发现服务单元限制网卡枚举，增加 AF_NETLINK 后验证了签发进程被中断后自动恢复，恢复前后实际签名 HEAD、GET 单字节均通过。切换保持 Nginx 主进程、登录、模型、公共目录、BOT 和移动网页进程不变。云端 typecheck、6 项 Node 用例及 Ubuntu 44 项部署相关测试通过。临时 Ubuntu 的 Nginx 切换与回退使用合成对象。正式机器执行 check、apply、check，未在正常运行期间强制回退。
+- BOT 和目录校验源码同时接受两份指定片段，交接过程中不得切换模式。**旧版冻结的 BOT 安装工具只识别静态片段**。如需用旧工具处理既存交接记录，先按上文 rollback 并核验，恢复后再 apply。新交接重新从已更新的源码生成发布工具。不得原地改旧工具或清除旧记录。本次未切换 BOT。
+- 正常发布一律使用支持 OSS 的桌面发行脚本，在平台锁内先上传、内网回读校验，再安装回退用的本地原件、探测签发和发布清单。后续从公网校验全包。不要直接用原静态发布命令跳过 OSS。保留本地副本仍会占用云盘，OSS 承担客户端下载流量和相应计费。
+
+## 12 月 27 日静态部署与回退基线
+
+下文保留首装和静态回退记录。当前安装包分发与切换请按上文操作。
+
+### 地址和边界
 
 客户端基址为 `https://c.olume.cn/desktop-updates`，请求时拼接斜线。Nginx 从 `/srv/olume-desktop-updates/public/` 提供 GET 和 HEAD，无目录索引、符号链接、上传接口或应用代理回退。以下 `P` 仅限 `darwin-arm64`、`darwin-x64`、`win32-arm64`、`win32-x64`，`V` 为三段数字版本号。
 

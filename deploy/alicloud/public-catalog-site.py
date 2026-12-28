@@ -17,6 +17,7 @@ BASES = {
     '2f7e27c7e98802b473655b580104d867d4398e489ce9e04e71ea8e671a27af71',
 }
 DESKTOP_HASH = 'a787ca6a646eac88ce5082f292bb7f35cd120acf3ca9f265db614cf839b7817a'
+DESKTOP_OSS_HASH = 'fb144a55ba29a8b55d5a058758ecb00342018ed4db2823ce65af35827c8fcb64'
 INCLUDE = b'    include /etc/nginx/snippets/olume-desktop-updates.conf;\n'
 ANCHOR = b'    location / {\n        proxy_pass http://127.0.0.1:8787;\n    }\n'
 # 只允许公开目录的条件请求头。保留原始查询参数和目录进程的 405 / Allow 语义。
@@ -40,7 +41,7 @@ def render(site, action, desktop):
     if sha256(base).hexdigest() not in BASES or base.count(ANCHOR) != 1:
         raise ValueError('SITE_MISMATCH')
     if INCLUDE in base:
-        if desktop is None or sha256(desktop).hexdigest() != DESKTOP_HASH:
+        if desktop is None or sha256(desktop).hexdigest() not in (DESKTOP_HASH, DESKTOP_OSS_HASH):
             raise ValueError('DESKTOP_SNIPPET_MISMATCH')
     elif desktop is not None:
         raise ValueError('UNEXPECTED_DESKTOP_SNIPPET')
