@@ -6,6 +6,16 @@
 
 国内版从 `https://c.olume.cn/desktop-updates/` 读取同一系统和架构的清单。服务器静态提供安装包、页面和公告，独立于登录与 BOT 应用。云仓 [部署记录](https://github.com/horacejett/olume-next/blob/d29b95e068e7fa8d188b60d3a8017f56c903c934/docs/desktop-updates-2026-12-27.md)。回退时只撤回本平台的清单、页面及索引，保留历史安装包和日志。已安装的应用不会被自动降级。
 
+## 旧版通用客户端与新通道的边界
+
+2026-12-28 只读核对旧版 OLume 的 main 分支 ac41af3ca 和独立 olume-update-service 的 5935dc4。以下是旧版代码和部署模板约定，本次没有访问两站的受保护接口。
+
+- 旧版通用客户端登录后约 2 秒检查一次，随后每 4 小时检查。主进程按登录地区选择 api.olume.cn 或 api.olume.ai，使用设备令牌获取 `GET /desktop-updates/v1/releases?platform=…&arch=…`。可用性按系统与架构判断。版本目录默认缓存 30 分钟。入口见旧桌面仓的 `apps/electron/src/main/lib/updater/auto-updater.ts` 和 `apps/electron/src/main/lib/github-release-service.ts`。
+- 旧服务由 Caddy 转发给独立更新服务。服务读取版本元数据与更新日志，向所配账户校验接口验证登录。用户点击下载后，客户端向 `POST /desktop-updates/v1/download` 提交版本、系统与架构，浏览器通过私有 OSS 的 V4 签名地址下载。链接默认 120 秒内可发起下载。见旧更新服务的 `src/server.js`、`src/olume-auth.js` 和 `src/oss-download.js`。
+- 新版国内通用包从 0.0.67 开始使用独立的公开静态清单。第一次进入主窗口会检查，同一版本去重提醒，另可手动检查。安装包流量走新站服务器。两代都由用户决定下载与安装。不要将旧版地址改指新站，两代清单和鉴权方式不同。
+
+12 月 28 日回读四个平台清单，仅 darwin-arm64 提供 0.0.67。页面和更新日志匹配该版本，DMG 响应的长度与清单中的 656,300,579 字节一致，首段 512 字节返回 206。此次只做分段检查，完整下载结果见下方首发记录。
+
 ## 每次发行
 
 1. 每个系统和架构独立维护版本，分别使用 `darwin-arm64`、`darwin-x64`、`win32-x64`。Windows ARM64 暂无正式构建。不得用另一个平台的版本、包或公告补位。
