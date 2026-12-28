@@ -1,6 +1,7 @@
 // unit · stageDesktopChannel 产出供客户端下载的四个文件。旧双制品发布用例未覆盖
 // 独立公告与分平台增量。最小失败输入为另一平台清单、同版本覆盖或一字节变更。
 // 真实临时文件树，仅替换 Apple 和 Windows 系统签名检查，不启动安装包。
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -201,3 +202,160 @@ test('公网回读重试只覆盖断开的 GET，清空部分摘要，状态码�
     expect(calls).toBe(1);
   }
 });
+
+const macFile = 'desktop/0.0.10-darwin-arm64/olume-next-0.0.10-darwin-arm64.dmg';
+const winFile = 'desktop/0.0.10-win32-x64/olume-next-0.0.10-win32-x64.exe';
+const oss = 'https://olume-update.oss-cn-shenzhen.aliyuncs.com/olume-next/';
+const signature = '?x-oss-signature=private-sample';
+const redirect = location => new Response(null, { status: 302, headers: { location } });
+
+test.each([macFile, winFile])('安装包只可重定向一次到同路径的私有 OSS，断流重新取签名并从头校验 %s', async file => {
+  let calls = 0;
+  const hashes = [[file, sha256Hex(Buffer.from('complete'))]];
+  await verifyPublicFiles(hashes, async (url, { redirect: mode }) => {
+    calls++;
+    if (calls % 2) {
+      expect(mode).toBe('manual');
+      expect(url).toBe('https://c.olume.cn/desktop-updates/' + file);
+      return redirect(oss + file + signature + calls);
+    }
+    expect(mode).toBe('error');
+    expect(url).toBe(oss + file + signature + (calls - 1));
+    if (calls === 2) return {
+      status: 200, body: (async function* () {
+        yield Buffer.from('partial');
+        throw Object.assign(new Error(url), { code: 'ECONNRESET' });
+      })(),
+    };
+    return new Response('complete');
+  }, 'oss');
+  expect(calls).toBe(4);
+  await verifyPublicFiles(hashes, async () => new Response('complete'), 'local');
+  await expect(verifyPublicFiles(hashes, async () => new Response('complete'), 'oss')).rejects.toThrow(/公网/);
+});
+
+test('拒绝公告跳转、错文件、错主机、路径归一化、显式端口和模式切换，不请求目标', async () => {
+  const invalid = [
+    oss.replace('https:', 'http:') + macFile, oss.replace('.com/', '.com.evil.test/') + macFile,
+    oss.replace('.com/', '.com:443/') + macFile, oss.replace('https://', 'https://user@') + macFile,
+    oss + winFile, oss + 'other/../' + macFile, oss + macFile + '#fragment',
+  ];
+  for (const [file, url, storage] of [
+    ...invalid.map(url => [macFile, url, 'oss']),
+    ['manifest-darwin-arm64.json', oss + 'manifest-darwin-arm64.json', 'oss'],
+    ['notice/darwin-arm64/index.json', oss + 'notice/darwin-arm64/index.json', 'oss'],
+    [macFile, oss + macFile, 'local'],
+  ]) {
+    let calls = 0;
+    await expect(verifyPublicFiles([[file, 'bad']], async () => {
+      calls++;
+      return redirect(url + signature);
+    }, storage)).rejects.toThrow(/公网/);
+    expect(calls).toBe(1);
+  }
+});
+
+test('OSS 二次跳转、内容不符或网络失败均拒绝发布验收，异常不包含签名地址', async () => {
+  for (const fail of [
+    () => redirect(oss + macFile + signature), () => new Response('corrupt'),
+    url => { throw new Error('request failed: ' + url); },
+    url => ({ status: 200, body: (async function* () { yield Buffer.from('partial'); throw new Error(url); })() }),
+  ]) {
+    let calls = 0;
+    const error = await verifyPublicFiles([[macFile, sha256Hex(Buffer.from('good'))]], async url =>
+      ++calls === 1 ? redirect(oss + macFile + signature) : fail(url), 'oss').catch(error => error);
+    expect(calls).toBe(2);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.stack).not.toContain('private-sample');
+    expect(error.cause).toBeUndefined();
+  }
+});
+
+// 在临时目录执行原安装脚本。只替换服务器绝对路径、运维权限、上传与下载探测命令。
+test.skipIf(process.platform === 'win32').each([
+  'local', 'oss', 'oss-windows', 'upload-failed', 'signer-down', 'mode-changed', 'rollback', 'digest-missing', 'digest-duplicate',
+])(
+  '发行脚本先验证本地包和私有对象，再切换本平台静态清单 %s', async mode => {
+    const key = mode === 'oss-windows' ? 'win32-x64' : 'darwin-arm64';
+    const file = mode === 'oss-windows' ? winFile : macFile;
+    const { root } = await publication(key, '0.0.10').prepare(async () => null);
+    const home = path.dirname(root);
+    const stage = path.join(home, 'desktop-release.1234567890');
+    fs.mkdirSync(stage);
+    fs.renameSync(root, path.join(stage, 'public'));
+    const publicDir = path.join(home, 'updates/public');
+    fs.mkdirSync(publicDir, { recursive: true });
+    const manifest = path.join(publicDir, 'manifest-' + key + '.json');
+    const page = path.join(publicDir, key + '.html');
+    if (mode === 'rollback') fs.writeFileSync(page, 'previous');
+    if (mode !== 'local') fs.writeFileSync(path.join(home, 'enabled'), '');
+    if (mode.startsWith('digest-')) {
+      const sums = path.join(stage, 'public/SHA256SUMS');
+      const lines = fs.readFileSync(sums, 'utf8').trimEnd().split('\n');
+      const installer = lines.splice(lines.findIndex(line => line.endsWith(file)), 1)[0];
+      if (mode === 'digest-duplicate') lines.push(installer, installer);
+      fs.writeFileSync(sums, lines.join('\n') + '\n');
+    }
+    const script = fs.readFileSync(new URL('./desktop-channel-install.sh', import.meta.url), 'utf8')
+      .replace('/home/olume-admin/', '$HOME/')
+      .replace('/srv/olume-desktop-updates', '$HOME/updates')
+      .replace('/etc/olume-desktop-oss/enabled', '$HOME/enabled')
+      .replace('/opt/olume-runtime/node-v22.22.3-linux-x64/bin/node', 'upload_stub');
+    const stubs = `
+flock() { :; }
+sudo() {
+  shift
+  if [[ $2 == -T ]]; then
+    command "$1" "$3" "$4"
+    if [[ $MODE == rollback && $4 == "$HOME/updates/public/$KEY.html" && -f "$HOME/enabled" ]]; then
+      rm "$HOME/enabled"
+    fi
+  else
+    command "$@"
+  fi
+}
+curl() {
+  [[ -f "$HOME/args" && -f "$HOME/updates/public/$FILE" ]] || return 2
+  [[ \${!#} == "https://c.olume.cn/desktop-updates/$FILE" ]] || return 2
+  [[ ! -e "$HOME/updates/public/manifest-$KEY.json" ]] || return 2
+  if [[ $MODE == signer-down ]]; then echo 503; else echo 302; fi
+}
+upload_stub() {
+  printf '%s\\n' "$@" > "$HOME/args"
+  [[ $MODE == rollback || ! -e "$HOME/updates/public/$KEY.html" ]] || return 2
+  [[ ! -e "$HOME/updates/public/notice/$KEY/index.json" && ! -e "$HOME/updates/public/manifest-$KEY.json" ]] || return 2
+  echo private-sample >&2
+  if [[ $MODE == upload-failed ]]; then return 1; fi
+  if [[ $MODE == mode-changed ]]; then rm "$HOME/enabled"; fi
+}
+`;
+    const run = spawnSync('/bin/bash', ['-s', '--', stage, key, 'none'], {
+      input: stubs + script, encoding: 'utf8', env: { HOME: home, MODE: mode, KEY: key, FILE: file, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' },
+    });
+    const ok = mode === 'local' || mode.startsWith('oss');
+    expect(run.status === 0, run.stderr).toBe(ok);
+    expect(run.stdout + run.stderr).not.toContain('private-sample');
+    expect(fs.existsSync(manifest)).toBe(ok);
+    if (mode === 'upload-failed' || mode === 'mode-changed') {
+      expect(fs.existsSync(path.join(publicDir, file))).toBe(false);
+    }
+    if (mode === 'signer-down') {
+      expect(run.stderr).toContain('下载入口未就绪');
+      expect(fs.existsSync(page)).toBe(false);
+    }
+    if (mode === 'rollback') {
+      expect(run.stderr).toContain('下载源已切换');
+      expect(fs.readFileSync(page, 'utf8')).toBe('previous');
+    }
+    if (ok) {
+      expect(run.stdout).toContain(mode === 'local' ? 'storage=local' : 'storage=oss');
+      expect(fs.readFileSync(path.join(publicDir, file), 'utf8')).toBe('installer');
+    }
+    const args = path.join(home, 'args');
+    if (mode === 'local' || mode.startsWith('digest-')) expect(fs.existsSync(args)).toBe(false);
+    else expect(fs.readFileSync(args, 'utf8').trim().split('\n')).toEqual([
+      '/opt/olume-desktop-oss/current/server.cjs', 'upload', path.join(stage, 'public', file),
+      file, sha256Hex(Buffer.from('installer')),
+    ]);
+  },
+);

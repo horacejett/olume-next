@@ -11,6 +11,7 @@ import { writeDownloadPage } from './desktop-channel-page.mjs';
 import { sha256File } from '../../../../tools/shared/verify-sha256.mjs';
 
 const base = 'https://c.olume.cn/desktop-updates/';
+const ossBase = 'https://olume-update.oss-cn-shenzhen.aliyuncs.com/olume-next/';
 const host = 'olume-admin@c.olume.cn';
 const source = fileURLToPath(new URL('../../../../docs/olume/releases/', import.meta.url));
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -71,14 +72,31 @@ export async function prepareChannel(values, {fetchMetadata = metadata, releaseD
   return { root, key, hashes, previous: previous ? sha(previous) : 'none' };
 }
 
+function isInstaller(file) {
+  const match = /^desktop\/(\d+\.\d+\.\d+-(darwin|win32)-(?:arm64|x64))\/olume-next-\1\.(dmg|exe)$/.exec(file);
+  return !!match && match[2] === (match[3] === 'dmg' ? 'darwin' : 'win32');
+}
+
 // 几百 MB 的安装包上传期间，先前读取清单的连接可能已失效。只重试断开的
 // GET，不重复 SSH 提交，也不重试状态码、摘要或证书不匹配的情况。
-export async function verifyPublicFiles(hashes, request = fetch) {
+export async function verifyPublicFiles(hashes, request = fetch, storage = 'local') {
   for (const [file, expected] of hashes) {
     const signal = AbortSignal.timeout(30 * 60_000);
+    const viaOss = storage === 'oss' && isInstaller(file);
     for (let attempt = 0; ; attempt++) {
       try {
-        const response = await request(base + file, { redirect: 'error', cache: 'no-store', signal });
+        const options = { redirect: 'error', cache: 'no-store', signal };
+        let response = await request(base + file, viaOss ? { ...options, redirect: 'manual' } : options);
+        if (viaOss) {
+          const location = response.headers.get('location');
+          await response.body?.cancel();
+          // 直接匹配原始前缀，避免 URL 解析器消除显式端口、点段或反斜线。
+          if (![301, 302, 303, 307, 308].includes(response.status) ||
+            !location?.startsWith(ossBase + file + '?') || /[\s#\\]/.test(location)) {
+            throw new Error('安装包下载地址不符');
+          }
+          response = await request(location, options);
+        }
         if (response.status !== 200) throw new Error('公网回读失败 ' + file);
         const hash = createHash('sha256');
         for await (const chunk of response.body) hash.update(chunk);
@@ -87,7 +105,11 @@ export async function verifyPublicFiles(hashes, request = fetch) {
         break;
       } catch (error) {
         const code = error.cause?.code ?? error.code;
-        if (attempt || !['UND_ERR_SOCKET', 'ECONNRESET', 'EPIPE'].includes(code)) throw error;
+        if (attempt || !['UND_ERR_SOCKET', 'ECONNRESET', 'EPIPE'].includes(code)) {
+          // 网络错误及流读取错误可能携带完整签名地址，不输出原异常或 cause。
+          if (viaOss) throw new Error('OSS 公网回读或校验失败 ' + file);
+          throw error;
+        }
         console.warn('下载连接中断，重新读取', file);
       }
     }
@@ -104,8 +126,11 @@ async function publish(channel, identity) {
   console.log('暂存', stage);
   execFileSync('scp', [...args, '-r', 'public', host + ':' + stage + '/'], {cwd: path.dirname(root), stdio: 'inherit'});
   const install = fs.readFileSync(new URL('./desktop-channel-install.sh', import.meta.url));
-  console.log(remote(`bash -s -- ${stage} ${key} ${previous}`, install));
-  await verifyPublicFiles(hashes);
+  const installed = remote(`bash -s -- ${stage} ${key} ${previous}`, install);
+  const storage = /^storage=(oss|local)$/m.exec(installed)?.[1];
+  if (!storage) throw new Error('无法确认远端下载源');
+  console.log(installed);
+  await verifyPublicFiles(hashes, fetch, storage);
   remote(`rm -r -- ${stage}/public && rmdir -- ${stage}`);
   console.log(base + key + '.html');
 }
